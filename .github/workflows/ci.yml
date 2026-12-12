@@ -19,8 +19,8 @@ jobs:
     name: Test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
           cache: true
@@ -35,13 +35,13 @@ jobs:
     name: Android APK
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
           cache: true
           cache-dependency-path: Directory.Packages.props
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -84,7 +84,7 @@ jobs:
             -p:AndroidSigningStorePass="$SPASS" \
             -o build/release/android
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: android-apk
           path: build/release/android/*-Signed.apk
@@ -95,8 +95,8 @@ jobs:
     name: Windows x64
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
           cache: true
@@ -106,7 +106,7 @@ jobs:
       - name: Zip
         run: Compress-Archive -Path build/release/win-x64/* -DestinationPath build/FileTransferApp-win-x64.zip -Force
       - name: Upload zip
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: win-x64
           path: build/FileTransferApp-win-x64.zip
@@ -121,7 +121,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
       - name: Stage release assets
@@ -131,7 +131,7 @@ jobs:
           cp artifacts/win-x64/FileTransferApp-win-x64.zip "release/FileTransferApp-${GITHUB_REF_NAME}-win-x64.zip"
           ls -l release
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: release/*
           # 自动生成 Release Notes（按 .github/release.yml 的标签分类组织）；
