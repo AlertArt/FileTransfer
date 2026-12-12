@@ -73,6 +73,13 @@ Release job 会自动上传：
 - `com.CompanyName.FileTransferApp-Signed.apk`（fat APK）
 - `FileTransferApp-vX.Y.Z-win-x64.zip`
 
+## 依赖升级
+
+- **GitHub Actions**：Dependabot 每周自动检查，所有 action 合并成一个 PR。
+- **NuGet**：**不交给 Dependabot**。解决方案含 Android / iOS 头项目，Dependabot 的更新容器没有
+  对应 workload，`dotnet restore` 必然失败。升级方式：手动改 `Directory.Packages.props`
+  → 本地全量构建 + 测试 → CI 全绿后合入。Avalonia 系列必须**同版本一起升**。
+
 ## 改动协议时
 
 `ProtocolConstants` / 请求头 / `/prepare` 请求体属于线上协议，旧版对端必须仍能互通：

@@ -1,36 +1,10 @@
 version: 2
 
 updates:
-  # NuGet 依赖统一在根目录 Directory.Packages.props 管理（Central Package Management）
-  - package-ecosystem: "nuget"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "09:00"
-      timezone: "Asia/Shanghai"
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: "chore(deps)"
-    groups:
-      # Avalonia 全家桶必须同版本，拆开升级会直接编译失败
-      avalonia:
-        patterns:
-          - "Avalonia*"
-          - "AvaloniaUI*"
-      test-stack:
-        patterns:
-          - "xunit*"
-          - "Microsoft.NET.Test.Sdk"
-      microsoft:
-        patterns:
-          - "Microsoft.Extensions.*"
-          - "System.*"
-    ignore:
-      # 主版本升级（Avalonia 13 / .NET 下一版）需要人工评估多目标与平台 API，不自动开 PR
-      - dependency-name: "*"
-        update-types:
-          - "version-update:semver-major"
+  # 说明：NuGet 不交给 Dependabot。
+  # 本解决方案含 Android / iOS 头项目，Dependabot 的更新容器没有对应 workload，
+  # `dotnet restore` 会直接失败（表现为 "The updater encountered one or more errors"，日志需写权限才可见）。
+  # 因此 .NET 依赖改为人工按需升级：改 Directory.Packages.props → CI 全绿后再合入。
 
   - package-ecosystem: "github-actions"
     directory: "/"
