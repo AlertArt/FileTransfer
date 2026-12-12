@@ -1,298 +1,405 @@
 # 基于 Avalonia 的跨平台文件传输软件架构与设计规范
 
-> **支持平台**：Windows / iOS / Android | **核心特性**：断点续传 | 设备发现 | 高性能 Pipelines | MVVM 规范  
-> **技术栈**：Avalonia UI 11.x | .NET 10 | CommunityToolkit.Mvvm | System.IO.Pipelines  
-> **适用对象**：软件架构师 / 高级 C# 工程师 / AI Agent 自动化开发系统  
-> **版本**：v1.0.0 (2026-08) | **状态**：正式发布规范  
+> **支持平台**：Windows / Android / iOS（Core 已具备 macOS/Linux 适配位） | **核心特性**：局域网直传 · 整目录发送 · 断点续传 · 配对加密 · 零拷贝 Pipelines
+> **技术栈**：Avalonia UI 11.x | .NET 10 | CommunityToolkit.Mvvm | System.IO.Pipelines | ECDH P-256 + AES-GCM-256
+> **文档性质**：**as-built（实现回填）**——本稿按仓库实际代码校正，不再描述"计划中的样子"
+> **版本**：v1.2.0（2026-12-13） | **基线提交**：`v1.2.0` tag · 405 个用例全绿
+
+> ⚠️ 与 v1.0.0 计划稿的差异集中列在 **§9**。若本文与代码冲突，以代码为准，请顺手修文档。
 
 ---
 
-## 一、业务需求与功能规格 (PRD)
+## 一、产品定位与功能矩阵
 
-本软件旨在构建一个安全、高速、无服务器依赖的局域网跨平台文件传输工具，支持 Windows 桌面端以及 iOS/Android 移动端。核心需求涵盖设备发现、断点续传、分块传输控制与文件预览。
+局域网内点对点直传，无云端中转、无账号体系。设备在同一网段即可互相发现并传输；跨网段可用手动 IP 或扫码直连。
 
-### 1.1 核心功能矩阵说明
-
-| 模块名称 | 功能项 | 详细规格要求 |
+| 模块 | 功能项 | 实现要点 |
 | :--- | :--- | :--- |
-| **设备发现** | UDP 广播与心跳维持 | 在局域网内通过 UDP 多播（端口 53317）广播设备节点信息（设备 ID、名称、类型、端口）。节点收到广播后更新本地设备列表，若 10s 内未收到心跳则自动标记为离线。 |
-| | 手动直连与 IP 扫描 | 适应跨子网或 UDP 广播受限环境，支持用户直接输入目标 IP:Port 发起握手与设备绑定。 |
-| **文件传输 Engine** | 单/多文件批量传输 | 支持批量拖拽与文件流并发调度。传输前先发起 HTTP Metadata 握手，交换文件名称、总大小、SHA256 Hash、切片数与缩略图。 |
-| **传输控制** | 断连容错与断点续传 | 当网络闪断或 Wi-Fi 切换时，自动保存传输状态（Chunk Index / Offset）。重新建立连接后，接收端回传已接收的 Chunk Bitmap，实现无损断点续传。 |
-| | 暂停与恢复 (Pause/Resume) | 发送方与接收方均可随时暂停任务。暂停时优雅关闭 Socket 数据流；恢复时向对方发起 Resume 信令并拉取/推送剩余切片。 |
-| | 取消与清理 (Cancel/Cleanup) | 取消传输后即刻终止连接，接收端安全关闭文件句柄并自动删除临时文件 (`.tmp`)，防止垃圾残留。 |
-| **UI 交互与状态** | 进度显示与平滑速率算力 | 基于 1 秒滑动窗口算法计算实时网速 (MB/s)，结合传输百分比实时渲染 ETA（预计剩余时间）与进度条。 |
-| | 缩略图提取与传输 | 发送端使用 SkiaSharp/原生 API 提取图片与视频首帧，压缩为 128x128 WEBP/JPEG，在握手包中直接打包 Base64 传递，实现接收前预览。 |
-
-### 1.2 传输任务有限状态机 (FSM) 架构
-
-为确保多线程并发与网络中断时状态的一致性，每个传输任务严格遵循以下状态机流转：
-
-`[Created]` -> `[Preparing (握手中)]` -> `[WaitingApproval (等待对方同意)]` -> `[Transferring (传输中)]` <-> `[Paused (已暂停)]`  
-|  
-v  
-`[Disconnected (断开异常)]` -> `[Completed (完成)]` / `[Failed (失败)]` / `[Cancelled (已取消)]`
-
----
-
-## 二、方案选型与架构分析 (Avalonia vs Flutter)
-
-在跨平台技术选型中，Avalonia UI 方案与 Flutter + Rust 方案是当前最主流的高性能解法。
-
-| 维度 | Avalonia 全栈 C# 方案 | Flutter + Rust / Dart 方案 |
-| :--- | :--- | :--- |
-| **语言与技术栈** | 全栈 C# / .NET 8/9/10，统一语言体系，无需 FFI / Platform Channels 桥接。 | Dart (UI) + Rust (传输)，双语言栈，需编写复杂的 FFI 绑定与跨语言内存管理。 |
-| **文件/网络 I/O 性能** | 极高，原生 `System.IO.Pipelines` + `Span<T>` 零拷贝内存池。 | 极高，Rust Tokio 异步 Reactor 网络库，极致吞吐。 |
-| **桌面端体验 (Windows)** | 顶级，原生 XAML 基因，原生拖拽、多窗口适配与 Shell 交互完美支持。 | 优秀，桌面端生态成熟度递增，但窗口控制与部分深度 Shell 需依赖插件。 |
-| **移动端生态 (iOS/Android)** | 良好，Avalonia 11+ 全面支持，但原生权限/后台服务需编写原生绑定。 | 顶级，移动端插件极度丰富，后台保活与系统权限封装开箱即用。 |
-
-**选型结论**：对于具备 C#/WPF 背景的团队，Avalonia 方案能极大降低开发难度，利用 C# 优秀的 Pipelines 异步高性能 Socket 操作，既保障了 Windows 端的极致体验，又实现了移动端的跨平台复用。
+| **设备发现** | UDP 组播 + 定向广播 | `53317` 端口加入 `239.255.255.250`，同时向各网卡广播地址与 `255.255.255.255` 发送心跳 |
+| | 心跳与离线判定 | 已知对端存在时 **3s/次**，空列表时降到 **10s/次**（省电）；**10s** 未收到则标记离线 |
+| | 手动直连 / 扫码 | 输入 `ip` 或 `ip:port` 单播探活；`fta://connect?ip=…&port=…&id=…&name=…&v=2` 连接码可生成二维码，Android 已注册深链 |
+| **文件传输** | 单 / 多文件 | 多选后逐任务排队，发送并发上限 2 |
+| | **整目录发送**（v1.2.0） | `FolderScanner` 递归枚举，携带 `relativePath`，接收端重建目录树；上限 5000 文件，超限提示拆批 |
+| | 分块传输 | 固定 **2 MB** 切片，HTTP/1.1 每片一请求，`Content-Length` 显式携带 |
+| **传输控制** | 断点续传 | 接收端回传已收切片 `ReceivedChunks`，发送端按 `ChunkBitmap.ComputeMissing` 只补缺失片 |
+| | 暂停 / 恢复 | 双向同步：本地切状态后 `/control` 通知对端；对端 409 反压时本端转为 `Paused` 而非判失败 |
+| | 重试 | `Disconnected`/`Failed` 可回到 `Transferring`，复用续传链路重新握手 |
+| | 取消 / 删除 | 取消即删 `.tmp` 并通知对端；删除在非终态时先取消再移除 |
+| **安全** | 设备配对 + 端到端加密（v2） | 长期 ECDH P-256 → HKDF-SHA256 → AES-256-GCM，请求体整体 AEAD |
+| | 明文兼容（v1） | 对端为旧版或未配对时降级明文，**协议层不强制加密**（见 §5 风险说明） |
+| **UI** | 进度 / 速率 / ETA | 1s 滑动窗口算速率；进度推送 **~10Hz + 5% 步进**双阈值 |
+| | 缩略图 | 发送端 128px JPEG 打包进握手包；接收端无图时落地后再生成 |
+| | 历史 / 日志 / 配对管理 / 关于 | 独立视图；终态任务快照持久化，重启可见 |
+| | 三语 + 明暗主题 | `zh-CN` / `en-US` / `pl-PL`，文案 JSON 资源，编译期一致性由测试守住 |
+| | 系统通知 | Windows Toast / Android 通知栏（含操作按钮）/ iOS 本地通知 |
+| **平台能力** | 防火墙 / 前台保活 / 电池优化 | Windows 首次运行注册入站规则；Android 前台服务 + 电池优化白名单；iOS 通知与后台限制说明 |
 
 ---
 
-## 三、系统架构与工程目录结构 (Architecture & Design)
+## 二、分层架构与真实工程结构
 
-### 3.1 分层架构模型
-
-系统采用严格的依赖单向传递原则：  
-`UI View Layer` -> `ViewModel Layer` -> `Core Business & Protocols` -> `Platform Native Implementations`
-
-### 3.2 规范化目录结构
+依赖单向：`View` → `ViewModel` → `Core`（接口）← 平台实现。
 
 ```
-FileTransferApp/
-├── src/
-│   ├── FileTransferApp.Core/                    # 纯 C# 核心业务与网络协议层 (无 UI 依赖)
-│   │   ├── Models/                              # TaskInfo, DeviceNode, ChunkMetadata, TransferredChunk
-│   │   ├── Protocols/                           # UDP 发现协议, HTTP/TCP 分块传输协议
-│   │   ├── Services/                            # 核心服务 (Network, Discovery, PipelinesEngine, Storage)
-│   │   │   ├── Interfaces/                      # ITransferEngine, IDiscoveryService, IStorageService
-│   │   │   └── Impl/                            # PipelinesTransferEngine, UdpDiscoveryService
-│   │   └── Messaging/                           # WeakReferenceMessenger 弱引用消息定义
-│   ├── FileTransferApp.UI/                      # Avalonia 视图与 ViewModels (跨平台复用)
-│   │   ├── ViewModels/                          # MainViewModel, DeviceListViewModel, TransferItemViewModel
-│   │   ├── Views/                               # MainWindow.axaml, DeviceListView.axaml, TransferListView.axaml
-│   │   ├── Converters/                          # BytesToSpeedConverter, StatusToColorConverter
-│   │   └── App.axaml / App.axaml.cs             # DI 容器初始化 (Microsoft.Extensions.DependencyInjection)
-│   └── FileTransferApp.Platforms/               # 平台特定适配层
-│       ├── FileTransferApp.Desktop/             # Windows 入口，自动配置防火墙规则
-│       ├── FileTransferApp.Android/             # Android 入口，前台服务 (Foreground Service) & SAF 接入
-│       └── FileTransferApp.iOS/                 # iOS 入口，局域网权限 (NSLocalNetworkUsage) & 后台任务
-└── tests/
-    └── FileTransferApp.Core.Tests/              # 切片校验，pipelines 低内存，状态机单元测试
+┌──────────────────────────────────────────────────────────┐
+│ FileTransferApp(.Desktop/.Android/.iOS)      UI + 入口     │
+│  Views / ViewModels / Converters / Services(平台适配)      │
+└───────────────────────────┬──────────────────────────────┘
+                            │ 仅依赖接口
+┌───────────────────────────▼──────────────────────────────┐
+│ FileTransferApp.Core                                      │
+│  Models · Protocols · Security · Services/Interfaces      │
+│  Services/Impl（传输引擎 / HTTP 服务 / 发现 / 配对 / 存储）│
+│  Messaging（WeakReferenceMessenger）· Diagnostics         │
+└──────────────────────────────────────────────────────────┘
 ```
+
+```
+src/
+├── FileTransferApp.Core/                 # 纯 C#，无 UI 依赖
+│   ├── Models/                           # DeviceNode, FileMetadata(PrepareRequest/Response),
+│   │                                     #   TransferTaskInfo, PairingModels, TransferHistoryEntry, Enums
+│   ├── Protocols/                        # ProtocolConstants, ProtocolCapabilities, ConnectionCode
+│   ├── Security/                         # DeviceCrypto, DeviceIdentity, EncryptedFrame,
+│   │                                     #   PairRecord, SafeRelativePath
+│   ├── Services/
+│   │   ├── FolderScanner.cs              # 目录递归枚举（v1.2.0）
+│   │   ├── Interfaces/                   # ITransferEngine, ITransferServer, IDiscoveryService,
+│   │   │                                 #   IStorageService, IPairingService, IThumbnailService,
+│   │   │                                 #   ISettingsStore, ITransferHistoryStore, IPlatformKeepAliveService…
+│   │   └── Impl/                         # PipelinesTransferEngine{,.Send,.Receive,.Control},
+│   │                                     #   TransferHttpServer, UdpDiscoveryService, PairingService,
+│   │                                     #   PairingStore, DeviceIdentityStore, ChunkBitmap,
+│   │                                     #   TransferStateMachine, BandwidthThrottle,
+│   │                                     #   SpeedCalculator, PipeStreamCopier, JsonTransferHistoryStore
+│   ├── Messaging/Messages.cs             # 弱引用消息契约
+│   └── Diagnostics/                      # FtaTrace + RollingFileTraceListener
+├── FileTransferApp/                      # Avalonia 共享 UI（Desktop/Android/iOS 共用）
+│   ├── Views/                            # MainView, SettingsView, HistoryView, LogsView,
+│   │                                     #   AboutView, ConnectView, PairingView, MainWindow
+│   ├── ViewModels/                       # MainViewModel, DeviceListViewModel, DeviceNodeViewModel,
+│   │                                     #   TransferItemViewModel, ConnectViewModel,
+│   │                                     #   PairingViewModel, HistoryViewModel, LogsViewModel
+│   ├── Services/                         # ServiceConfiguration(DI), AvaloniaFilePickerService,
+│   │                                     #   DialogTransferApprovalService, AvaloniaThumbnailService,
+│   │                                     #   LocalizationService, ThemeService, QrCodeRenderer,
+│   │                                     #   TransferNotificationBridge, ServiceLocator
+│   └── Converters/                       # 速率/状态色/设备类型/扩展名图标
+├── FileTransferApp.Desktop/              # WinForms host + WindowsFirewallRegistrar + Toast
+├── FileTransferApp.Android/              # MainActivity + 前台服务 + SAF 存储 + 通知 Action + 深链
+└── FileTransferApp.iOS/                  # AppDelegate + 本地通知 + 存储
+tests/
+├── FileTransferApp.Core.Tests/           # 协议/加密/状态机/续传/扫描/路径安全
+└── FileTransferApp.Tests/                # ViewModel 与通知桥
+```
+
+DI 装配只有一个入口：`ServiceConfiguration.BuildProvider(deviceName, deviceType, configurePlatform)` —— 先注册跨平台服务，再由各平台头覆盖（如 Android 覆盖 `IFilePickerService`、`IStorageService`、`IPlatformKeepAliveService`），最后构建 provider 并预激活通知桥。
 
 ---
 
-## 四、通信协议与数据传输设计 (Protocol Specification)
+## 三、通信协议规范
 
-### 4.1 UDP 设备发现协议 (Port 53317)
+### 3.1 UDP 设备发现（53317）
 
-所有节点开启监听 UDP 53317 端口。节点启动后每隔 3 秒向 `239.255.255.250` 发送心跳 JSON：
+心跳 JSON（camelCase）：
 
 ```json
 {
-  "deviceId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-  "deviceName": "Developer-Windows-PC",
+  "deviceId": "a1b2c3…",
+  "deviceName": "Developer-PC",
   "deviceType": "Windows",
   "port": 53318,
-  "protocolVersion": 1
+  "protocolVersion": 2,
+  "capabilities": "pairing;chunk-gcm;resume"
 }
 ```
 
-### 4.2 HTTP/TCP 分块传输 Restful 接口设计 (Port 53318)
+- 发送目标：组播组 + 各网卡广播地址（`GetBroadcastTargets()`，含 `/24` 推导地址与 `255.255.255.255`），双保险应对组播被交换机过滤。
+- 收到心跳后按 `deviceId` 更新字典并刷新 `LastSeenUtc`；地址/名称变化时发 `DeviceUpdatedMessage`（UI 就地刷新，避免陈旧 IP）。
+- 扫描定时器按 `OfflineTimeoutMs` 清理超时节点并发 `DeviceLostMessage`。
+- **单播保活**：对已知对端额外单播心跳，解决"能收不能发"的单向组播环境。
 
-| 接口路径 | 方法 | 请求 Body / Header 规范 | 响应规范与含义 |
+### 3.2 HTTP/1.1 传输面（53318）
+
+服务端是 `TcpListener` + 手写 HTTP/1.1 解析（非 Kestrel）：只支持 `Content-Length`，**不支持 `Transfer-Encoding: chunked`**；每请求 `Connection: close`。
+
+| 接口 | 方法 | 请求 | 响应 |
 | :--- | :--- | :--- | :--- |
-| `/api/v1/transfer/prepare` | `POST` | **JSON**: 包含 `fileId`, `fileName`, `fileSize`, `chunkSize` (预设 2MB), `sha256`, `thumbnailBase64` | `{ "accepted": true, "receivedChunks": [0,1,2] }`<br>接收端同意并回传已存在的切片列表以进行续传。 |
-| `/api/v1/transfer/chunk` | `POST` | **Headers**: `X-File-Id`, `X-Chunk-Index`, `X-Chunk-Hash`<br>**Body**: 原始二进制字节流 (Binary) | **HTTP 200 OK**: `{ "chunkIndex": 3, "status": "Success" }` |
-| `/api/v1/transfer/control` | `POST` | **JSON**: `{ "fileId": "xxx", "action": "PAUSE" }`<br>**Action**: `PAUSE` \| `RESUME` \| `CANCEL` | **HTTP 200 OK**: `{ "status": "Acknowledged" }` |
+| `/api/v1/security/pair` | POST | `{deviceId, deviceName, deviceType, publicKeyBase64}` | `{accepted, deviceId, deviceName, publicKeyBase64, reason}` |
+| `/api/v1/transfer/prepare` | POST | `{fileId, fileName, fileSize, chunkSize, sha256, thumbnailBase64, thumbnailMimeType, relativePath?}` | `{accepted, receivedChunks:[…], reason}` |
+| `/api/v1/transfer/chunk` | POST | Body=原始切片字节；头 `X-File-Id`、`X-Chunk-Index`、（v1 另有 `X-Chunk-Hash`） | `{chunkIndex, status}` |
+| `/api/v1/transfer/control` | POST | `{fileId, action}`，action ∈ `PAUSE｜RESUME｜CANCEL｜REMOVE` | `{status}` |
 
----
+状态码语义（客户端按此分支，不吞成通用失败）：
 
-## 五、核心代码契约与接口定义 (Code Contracts)
-
-### 5.1 平台抽象服务接口 (`Core/Services/Interfaces/`)
-
-```csharp
-namespace FileTransferApp.Core.Services.Interfaces;
-
-// 缩略图生成抽象接口
-public interface IThumbnailService
-{
-    Task<byte[]?> GenerateThumbnailAsync(string filePath, int maxWidth = 128, int maxHeight = 128);
-}
-
-// 移动端前台保活服务接口
-public interface IPlatformKeepAliveService
-{
-    void StartKeepAlive(string title, string content);
-    void StopKeepAlive();
-}
-
-// 文件存储与选择器抽象
-public interface IStorageService
-{
-    Task<Stream> OpenReadStreamAsync(string fileIdentifier);
-    Task<Stream> OpenWriteStreamAsync(string fileName, long totalSize);
-}
-```
-
-### 5.2 事件总线弱引用消息 (`Core/Messaging/Messages.cs`)
-
-```csharp
-using CommunityToolkit.Mvvm.Messaging.Messages;
-
-// 设备发现/离线事件
-public record DeviceDiscoveredMessage(DeviceNode Device);
-public record DeviceLostMessage(string DeviceId);
-
-// 传输状态更新事件
-public record TransferStatusChangedMessage(string FileId, TransferState NewState);
-
-// 实时网速与进度更新事件
-public record TransferProgressMessage(
-    string FileId,
-    long BytesTransferred,
-    long TotalBytes,
-    double SpeedBytesPerSecond
-);
-```
-
-### 5.3 ViewModel 核心逻辑实现 (`UI/ViewModels/TransferItemViewModel.cs`)
-
-```csharp
-using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
-using Avalonia.Media.Imaging;
-
-public partial class TransferItemViewModel : ObservableObject
-{
-    private readonly ITransferEngine _transferEngine;
-
-    [ObservableProperty] private string _fileId = string.Empty;
-    [ObservableProperty] private string _fileName = string.Empty;
-    [ObservableProperty] private long _totalBytes;
-    [ObservableProperty] private long _bytesTransferred;
-    [ObservableProperty] private double _progressPercentage;
-    [ObservableProperty] private string _speedText = "0 KB/s";
-    [ObservableProperty] private TransferState _state;
-    [ObservableProperty] private Bitmap? _thumbnailImage;
-
-    public TransferItemViewModel(ITransferEngine transferEngine)
-    {
-        _transferEngine = transferEngine;
-    }
-
-    [RelayCommand]
-    private async Task PauseAsync() => await _transferEngine.PauseTransferAsync(FileId);
-
-    [RelayCommand]
-    private async Task ResumeAsync() => await _transferEngine.ResumeTransferAsync(FileId);
-
-    [RelayCommand]
-    private async Task CancelAsync() => await _transferEngine.CancelTransferAsync(FileId);
-}
-```
-
-### 5.4 高性能 `System.IO.Pipelines` 读写内核模型
-
-```csharp
-using System.IO.Pipelines;
-
-public async Task StreamChunkToDiskAsync(Stream networkStream, Stream fileStream, CancellationToken ct)
-{
-    var pipe = new Pipe();
-    Task writing = FillPipeAsync(networkStream, pipe.Writer, ct);
-    Task reading = ReadPipeAsync(fileStream, pipe.Reader, ct);
-    await Task.WhenAll(writing, reading);
-}
-
-private async Task FillPipeAsync(Stream source, PipeWriter writer, CancellationToken ct)
-{
-    const int minimumBufferSize = 64 * 1024; // 64KB Buffer
-    while (!ct.IsCancellationRequested)
-    {
-        Memory<byte> memory = writer.GetMemory(minimumBufferSize);
-        int bytesRead = await source.ReadAsync(memory, ct);
-        if (bytesRead == 0) break;
-
-        writer.Advance(bytesRead);
-        FlushResult result = await writer.FlushAsync(ct);
-        if (result.IsCompleted) break;
-    }
-    await writer.CompleteAsync();
-}
-```
-
----
-
-## 六、三端 (Windows / iOS / Android) 原生落地避坑指南
-
-### 1. Windows 平台防拦截与配置
-- **防火墙入站规则**：应用首次运行时必须注册入站规则。可在打包（如 Inno Setup / MSIX）中执行 Shell 命令：
-  ```bash
-  netsh advfirewall firewall add rule name="FileTransferApp" dir=in action=allow protocol=TCP localport=53318
-  ```
-- **文件拖放支持**：Avalonia Window 上需配置 `DragDrop.AllowDrop="True"`，并监听 `DragDrop.DropEvent` 路由事件。
-
-### 2. Android 平台存储与保活
-- **前台服务 (Foreground Service)**：在 Android 8.0+ 必须启动绑定 Notifications 的 Foreground Service，并在 `AndroidManifest.xml` 申请权限：
-  ```xml
-  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-  ```
-- **Storage Access Framework (SAF)**：针对 Android 10+ 高版本，文件写入必须调用 DocumentsContract 或 SAF 接口，避免原生 `System.IO.File` 访问被拒绝。
-
-### 3. iOS 平台网络权限与后台限制
-- **局域网权限配置**：iOS 14+ 必须在 `Info.plist` 注入声明，否则网络请求将被系统静默阻断：
-  ```xml
-  <key>NSLocalNetworkUsageDescription</key>
-  <string>需要访问局域网以发现附近设备并传输文件</string>
-  ```
-- **后台传输机制**：应用退至后台 30s 内会被冻结。超大传输必须调用原生 `BGTaskScheduler` 请求后台处理时间，或提示用户置顶前台。
-
----
-
-## 七、测试验证与质量保障计划 (Testing & QA)
-
-### 7.1 单元测试策略 (Unit Testing)
-- **分块 Hash 校验测试**：验证大文件经过 Pipelines 切片再合并后，MD5/SHA256 与原始文件 100% 一致。
-- **断点 Resume Bitmap 测试**：模拟接收端缺失 `[1, 3, 5]` 块，验证发送端重新发包时仅推送指定缺失索引。
-
-### 7.2 三端兼容性测试 Checklist
-
-| 测试环境 | 测试用例描述 | 预期通过标准 |
+| 码 | 含义 | 客户端动作 |
 | :--- | :--- | :--- |
-| **Win <-> Android** | 传输 5GB 4K 视频文件，并在 50% 时主动关闭 Android Wi-Fi，5 秒后重连。 | 界面状态转换为 `Disconnected`，重连后点击 `Resume` 自动继续，合并文件 Hash 完全一致。 |
-| **Win <-> iOS** | Win 发送 100 张高清照片至 iOS 端。 | iOS 弹出局域网授权提示，授权后瞬间显示图片缩略图，同步接收无卡顿。 |
-| **低内存极限测试** | 在 2GB 内存 Android 设备上连续传输 10GB 镜像文件。 | 内存峰值稳定低于 90MB，未触发 OOM (OutOfMemory) 异常。 |
+| 200 | 成功 | 继续 |
+| 400 | 请求体无效 / 配对被明确拒绝 | 配对 400 → `PairingDeniedException`，任务 `Cancelled`（**不降级明文**） |
+| 401 | 未配对或密文无效 | 清本地陈旧配对记录后重新握手**重试一次**（自愈） |
+| 404 | 任务不存在（未 `/prepare`）或对端无 `/pair`（旧版） | 后者 → 降级明文 |
+| 409 | 对端已暂停/取消，拒绝写入 | 本端转 `Paused`，等用户"继续" |
+| 500 | 接收端内部错误（权限/审批/写盘） | 展示 `Error` 文本 + 完整堆栈进日志 |
+
+实现约束（踩过的坑，勿回退）：
+
+1. **禁止 `PostAsJsonAsync`**：.NET 上它以 chunked 发送、无 `Content-Length`，服务端读不到 body → 400。统一用 `BuildJsonContent`/`BuildSecureContent`（`ByteArrayContent`）。
+2. **处理 `Expect: 100-continue`**：服务端检测到该头须立即回 `HTTP/1.1 100 Continue`，否则 body 延迟/读空；客户端侧 `Expect100ContinueTimeout = 0` 直接发 body。
+3. **JSON 大小写**：服务端 `PropertyNameCaseInsensitive = true` + camelCase 输出，否则字段全为默认值。
+4. 请求头上限 1 MB（防头部炸弹）。
+
+### 3.3 配对与端到端加密（v2）
+
+```
+安装期：每端生成长期 ECDH P-256 密钥对（DeviceIdentity，仅本机存）
+
+发送端                                  接收端
+  │  POST /security/pair  {deviceId, pubKey}   ← 明文
+  │ ─────────────────────────────────────────► │
+  │                                            │ shared = ECDH(peerPub, selfPriv)
+  │  {deviceId, pubKey}                        │ key = HKDF-SHA256(shared,
+  │ ◄───────────────────────────────────────── │        salt = 词典序"idA|idB",
+  │ shared = ECDH(peerPub, selfPriv)           │        info = "FileTransferApp/pairing/v2")
+  │ key = HKDF(…同上，参数对称…)                 │
+  │                                            │
+  │  之后所有 /prepare /chunk /control 请求体：  │
+  │  AES-256-GCM 帧 = nonce(12) ‖ ciphertext ‖ tag(16)
+  │  头：X-Device-Id=<自己>、X-Protocol=2        │
+```
+
+- 密钥只落盘本机（`pairs.json`），**从不上网**；`salt` 用双方 deviceId 词典序拼接，固化"哪两端"的语义，防跨设备密钥混淆。
+- 信任模型是 **TOFU**：陌生设备自动配对并持久化，无用户确认流程。局域网互传的可用性取舍，风险见 §5。
+- 握手幂等：对端已有记录时重复 `/pair` 只是覆盖更新，不会失效旧密钥。
+- **降级矩阵**：对端 `protocolVersion < 2` 或 `/pair` 返回 404 → 明文；对端 `/pair` 返回 400 且 `accepted=false` → 中止（不降级）。
+
+### 3.4 能力协商
+
+能力令牌随心跳广播，旧端缺省即"不支持"，功能自动降级：
+
+| 令牌 | 作用 |
+| :--- | :--- |
+| `pairing` | v2 配对加密可用 |
+| `chunk-gcm` | 每片请求体是 GCM 认证帧 → 发送端可**跳过整文件 SHA-256 预哈希**（首包延迟从数十秒降到 ~0） |
+| `resume` | 支持切片 Bitmap 续传 |
+
+> 注：接收端目前**不单独校验** `X-Chunk-Hash`；v2 的完整性由 GCM tag 保证，v1 明文路径下该头仅作调试信息（§5 列为缺口）。
+
+### 3.5 文件夹传输的协议扩展
+
+`relativePath` 为**可选**字段，语义是"相对接收根目录的子目录"，`/` 分隔：
+
+| 发送端 | 接收端 | 行为 |
+| :--- | :--- | :--- |
+| v1.2.0 | v1.2.0 | 重建目录树 |
+| v1.2.0 | v1.1.x | 旧端忽略未知字段 → 逐文件落到同一目录（同名才冲突） |
+| v1.1.x | v1.2.0 | 无该字段 → 与单文件完全一致 |
+
+约定：`relativePath` 只携带**目录**部分（`FolderScanner.DirectoryOf` 截掉文件名），文件名始终以 `fileName` 为准，避免两处文件名不一致导致落盘错位。
 
 ---
 
-## 八、AI Agent 自动化开发实施指南 (Step-by-Step Skill Prompts)
+## 四、传输引擎实现
 
-为便于 AI Agent 逐步生成完整工程，请严格按以下步骤依次执行 Prompt：
+### 4.1 拆文件职责
 
-### Phase 1: 核心工程搭建与 DI 注入
-1. 创建解决方案与三层项目：`FileTransferApp.Core`, `FileTransferApp.UI`, `FileTransferApp.Desktop/Android/iOS`。
-2. 在 Core 中创建 `DeviceNode`, `FileMetadata`, `TransferTaskInfo` 实体与 `TransferState` 枚举。
-3. 在 `UI/App.axaml.cs` 中配置 `Microsoft.Extensions.DependencyInjection` 容器，注册全套单例与瞬态服务。
+| 文件 | 职责 |
+| :--- | :--- |
+| `PipelinesTransferEngine.cs` | 共享状态、FSM 流转、进度发布、`HttpClient` 构造、加密请求体构造 |
+| `.Send.cs` | 建任务 → Preparing 算哈希/缩略图 → 握手（401 自愈）→ 推片 → 续传/重试 |
+| `.Receive.cs` | 注册（审批 + 同目录同名清理）→ 切片落盘 → 完成校验 → 缩略图回填 |
+| `.Control.cs` | 暂停/恢复/重试/取消/删除 + 对端控制应用 + `/control` 回传 |
+| `PipeStreamCopier.cs` | `System.IO.Pipelines` 零拷贝搬运内核 |
 
-### Phase 2: 发现协议与高性能传输内核开发
-1. 实现 `UdpDiscoveryService`：基于 `UdpClient` 建立 53317 端口组播监听与 3s 心跳逻辑。
-2. 实现 `PipelinesTransferEngine`：利用 `System.IO.Pipelines` 编写零拷贝切片读取与写入器。
-3. 实现 HTTP RESTful 服务：响应 Prepare 握手、Chunk 接收与 Control 控制指令。
+### 4.2 发送链路时序
 
-### Phase 3: 跨平台原生抽象与缩略图引擎
-1. 在 Core 中集成 SkiaSharp 实现跨平台图片/视频帧缩略图提取器。
-2. 在 Android 中实现 `PlatformKeepAliveService` (绑定 Foreground Service 通知)。
-3. 在 iOS/Android 项目中补充对应的权限清单文件与 SAF 存储绑定。
+```
+CreateSendTask        只取大小 → 任务卡片立刻出现在 UI（状态 Created）
+   ↓ StartSend（信号量限 2 并发）
+Preparing             后台算 SHA-256 + 缩略图
+                      · 对端声明 chunk-gcm → 跳过整文件哈希
+WaitingApproval       POST /prepare（12s 超时），401 则清配对重试一次
+Transferring          按 ReceivedChunks 差集逐个 POST /chunk
+                      · 每片前 await _throttle.AcquireAsync（限速）
+                      · 409 → 本端转 Paused；其它异常 → Disconnected
+Completed             BytesTransferred = TotalBytes，发 TransferCompletedMessage
+```
 
-### Phase 4: MVVM 界面与 Reactive 事件绑定
-1. 使用 `CommunityToolkit.Mvvm` 构建 `MainViewModel`, `DeviceListViewModel`, `TransferItemViewModel`。
-2. 使用 `WeakReferenceMessenger` 建立 Core 网络服务到 UI ViewModel 的解耦消息广播。
-3. 编写 Avalonia XAML 界面：实现设备列表、文件拖拽区、进度条以及缩略图 Template 渲染。
+关键细节：
 
-### Phase 5: 单元测试与质量验证
-1. 编写 `Core.Tests` 项目，添加 `ChunkEngine` 拼接完整性与 Hash 校验测试。
-2. 模拟网络丢包/超时，验证 FSM 状态转换与断点续传 Bitmap 匹配算法。
+- `PrepareTimeoutMs = 12000`：比 `HttpClient.Timeout`（30s）更短，避免对端不可达时长时间占住 `_resuming` 单飞锁导致后续重试被静默忽略。
+- `RefreshPeerFromDiscovery`：重试前按 `deviceId` 拉发现层最新 IP/端口，解决对端重连换 IP 后"重试永远打旧地址"。
+- 读取流必须 `CanSeek`（按切片偏移随机定位），否则直接抛异常。
+
+### 4.3 接收链路
+
+1. `/prepare` 命中已有 `fileId` 且仍有写入流 → 视为**恢复**，回传 Bitmap 并把 `Paused/Disconnected` 拉回 `Transferring`（否则恢复后首片必被 409 拒）。
+2. 新任务：`ITransferApprovalService` 审批 → 桌面弹窗（可改保存路径），无主窗口时自动接受。
+3. `SafeRelativePath.Normalize(relativePath)` 清洗 → `CleanupStaleReceiveTasksByName(fileName, relativeDir)` 只清理**同目录 + 同名**的未完成任务（否则子目录同名文件互杀）。
+4. `OpenWriteStreamAsync(fileName, size, relativeDir)` 写 `*.tmp`，预分配长度。
+5. 每片 `WriteChunkAsync`：定位写入 → `ReceivedChunks.Add` → 进度 → 收齐则 `FinalizeWriteAsync`（`tmp → final`）。
+6. 完成校验：非空 `sha256` 则比对，不一致 → `Failed`；校验异常不阻断完成。
+7. 无缩略图时从落地文件再生成一次并发 `TransferThumbnailUpdatedMessage`。
+
+### 4.4 断点续传与状态同步
+
+- 续传唯一入口 `ResumeSendAsync`（本地恢复 / 对端 RESUME / 本地重试共用），用 `_resuming` 做**单飞**：同任务只允许一条续传链路，重复触发直接忽略并记日志。
+- 控制命令双向同步：本端切状态后 `NotifyPeerControlAsync`（fire-and-forget，吞异常）。接收方向目标端口固定 `53318`（因为接收侧 `Peer` 来自 TCP 源端口，是临时端口）。
+- 接收端是被动方：本地"恢复/重试"只同步状态 + 通知发送端重推。
+
+### 4.5 并发、背压与限速
+
+| 参数 | 值 | 位置 |
+| :--- | :--- | :--- |
+| 发送并发上限 | 2 | `MaxConcurrentSends` + `SemaphoreSlim` |
+| 切片大小 | 2 MB | `ProtocolConstants.ChunkSize` |
+| Pipelines 缓冲 | 64 KB | `ReceiveBufferSize` |
+| 进度推送 | 100 ms 或推进 ≥5%（任一满足） | `ProgressPublishIntervalMs` / `ProgressStepRatio` |
+| 带宽限速 | 默认 0（不限），`MaxSendBytesPerSecond` 可运行期调整 | `BandwidthThrottle` |
+
+> 进度限频必须同时保留"步进"条件：纯时间限频在局域网快传（<100 ms 完成）时会吞掉全部中间帧，UI 只见 0%→100%。
+
+### 4.6 有限状态机（真实转换表）
+
+```
+Created → Preparing → WaitingApproval → Transferring ⇄ Paused
+                          │                │  ↑
+                          │                ├→ Disconnected ─┐
+                          │                ├→ Completed     │
+                          └────────────────┴→ Failed ───────┘（可重试回 Transferring）
+任何活动状态 → Cancelled（终态）
+```
+
+`TransferStateMachine` 是唯一裁决者，非法流转**抛异常**（不是静默忽略）。`Completed`/`Cancelled` 为不可逆终态；`Failed` 唯一出边是 `Transferring`。
+
+---
+
+## 五、安全边界与已知风险
+
+| 项 | 现状 | 风险 / 处置 |
+| :--- | :--- | :--- |
+| 路径穿越 | `SafeRelativePath`：丢绝对路径/盘符/UNC、剔 `..`、限深 16、段长 96、替换非法字符与 `CON/NUL/COM1…` 保留名；三端 `IStorageService` 强制走它 | 已覆盖；新增平台实现必须复用，禁止自行拼路径 |
+| 密钥保存 | `pairs.json` 存 base64 共享密钥；`identity` 存 PKCS#8 私钥 | **未用平台安全存储**（DPAPI/Keychain/Keystore）。缺口，见 §10 |
+| 重放防护 | 每请求独立随机 nonce，无序号/时间窗 | GCM 保证完整性，但**未防重放**。请求幂等性有限（重复 `/chunk` 只是重写同偏移），实际影响小，仍列缺口 |
+| 配对身份 | TOFU 自动配对，不校验公钥指纹 | 同网段攻击者可中间人。`DeviceCrypto.PublicKeyFingerprint` 已实现但**未接入任何 UI/日志**（目前是死代码），实际没有任何人工核对手段 |
+| 明文降级 | 对端 v1 或 `/pair` 404 → 明文 | 可用性优先的设计；敏感场景应在 UI 明示"本次传输未加密" |
+| 明文 chunk 哈希 | `X-Chunk-Hash` 仅 v1 发送，接收端未校验 | 明文路径缺少逐片完整性校验，最终靠整文件 SHA-256 兜底 |
+| 端口固定 | 53317 / 53318 硬编码 | 便于防火墙规则与扫码直连；同机多实例会冲突 |
+| 请求面上限 | 头部 1 MB、body 由 `Content-Length` 决定 | 切片请求为 2 MB 级，注意别把单请求上限调得过高 |
+
+---
+
+## 六、平台落地
+
+### Windows
+- **防火墙**：`WindowsFirewallRegistrar` 首次运行注册入站规则，但**只注册了 TCP 53318**（传输面），未注册 UDP 53317（发现面）——见 §10 缺口 #11。规则名固定 `FileTransferApp`，非管理员权限下 `netsh` 静默失败并写 Trace，不影响启动。
+- **通知**：`WindowsNotificationService` 发 Toast；`TransferNotificationBridge` 统一节流 900 ms。
+- **拖拽**：`MainView` 处理 `DragDrop.DropEvent`；**判定必须用 `f.Path.IsFolder` / `IsFile`，不能用 `Uri.IsFile`**（后者表示"是否 file:// 协议"，对目录同样为 true —— 这是 v1.2.0 修掉的真 bug）。
+- **日志**：`RollingFileTraceListener` 落 `%LOCALAPPDATA%/FileTransferApp/fta.trace.log`，按大小滚动。
+
+### Android
+- **前台服务**：`TransferForegroundService` + `AndroidKeepAliveService`，通知栏带操作按钮（`NotificationActionReceiver`）。
+- **存储**：公共 `Download` 目录无写权限时自动降级到应用私有外存；`*.tmp` 预分配，失败回收。
+- **电池优化**：`AndroidBatteryOptimizationService` 引导加入白名单，否则长传被系统掐断。
+- **深链**：注册 `fta://connect`，相机扫码直接唤起并填入目标。
+- **文件选择**：`AndroidFilePickerService` 走 SAF；**目录树无法映射为可读写本地路径**，因此"发送文件夹"入口在移动端隐藏。
+
+### iOS
+- **权限**：`Info.plist` 需 `NSLocalNetworkUsageDescription`（iOS 14+ 缺失则局域网请求被静默阻断）。
+- **通知**：`IOSKeepAliveService` 本地通知；**`UNNotificationPresentationOptions.Banner` 需 iOS 14**，而最低支持 13.0 —— 必须按版本分支（14+ `Banner`，13 `Alert`），否则老设备前台通知静默丢失（v1.2.0 已修）。
+- **后台**：退后台约 30s 被冻结，大文件传输需提示用户保持前台。
+
+---
+
+## 七、UI 与 MVVM 契约
+
+### 消息总线（`WeakReferenceMessenger`）
+
+```csharp
+DeviceDiscoveredMessage(DeviceNode)      DeviceLostMessage(string)
+DeviceUpdatedMessage(DeviceNode)         // 地址/名称变化就地刷新
+TransferStatusChangedMessage(string FileId, TransferState NewState)
+TransferProgressMessage(string FileId, long BytesTransferred, long TotalBytes, double Speed)
+TransferCompletedMessage(string FileId, bool Success, string? ErrorMessage)
+TransferTaskRemovedMessage(string FileId)
+TransferThumbnailUpdatedMessage(string FileId, string ThumbnailBase64, string? MimeType)
+```
+
+### 视图与职责
+
+| 视图 | 职责 |
+| :--- | :--- |
+| `MainView` | 设备列表 + 传输列表 + 发送入口（📁 选文件 / 📂 选文件夹）+ 顶部提示条 |
+| `ConnectView` | 手动 IP 直连、连接码二维码 |
+| `PairingView` | 已配对设备列表、解除配对（当前无公钥指纹展示） |
+| `HistoryView` | 终态任务历史（持久化） |
+| `LogsView` | 运行日志查看/导出 |
+| `SettingsView` | 外观（主题/语言）、电池优化、工具入口、关于 |
+| `AboutView` | 版本、协议版本、构建信息 |
+
+### 错误呈现
+
+引擎只写 `ErrorCode`（`Err.*`）+ `ErrorArgs`，UI 负责本地化；`ErrorMessage` 是兜底原文。这样新增语言不需要改引擎。
+
+### 提示条（`NoticeText`）
+
+文件夹发送的反馈走顶部提示条而非阻塞弹窗：空目录、超 5000 文件、扫描失败、已排队 N 个文件。带版本号（`_noticeVersion`）自动 6s 清除，避免旧消息把新消息顶掉。
+
+---
+
+## 八、测试与质量门禁
+
+| 项 | 现状 |
+| :--- | :--- |
+| 用例总数 | **405**（Core 382 + App 23），267 个 `Fact/Theory` 声明展开 |
+| 覆盖重点 | 协议序列化/兼容、ECDH 派生对称性、GCM 加解密、状态机非法流转、续传 Bitmap、路径清洗（含穿越/保留名/深度）、目录扫描、同名清理、通知桥节流 |
+| CI | 三个 job：`Test`（ubuntu）、`Android APK`（ubuntu + JDK 21）、`Windows x64`；tag `v*` 触发 `Release` 上传产物 |
+| 发版 | 版本号 4 处同步（3 个 `<Version>` + Android `ApplicationDisplayVersion`/`VersionCode`）→ CI 绿 → 打 tag |
+| 发布说明 | 写 `.github/release-notes/<tag>.md` 入库；Release job 用 `body_path` 取它，未命中才回退自动生成（`action-gh-release@v3` 重跑会覆盖自动笔记，手改正文会丢） |
+| 依赖 | Actions 由 Dependabot 每周合并成一个 PR；**NuGet 人工升级**（Dependabot 容器缺 android/ios workload，restore 必失败） |
+
+### 两个平台构建坑（勿重复排查）
+
+1. **`APT2098 … drawable_xxx.xml.flat: failed to open file`**：不是资源写错，是 `obj/*/flat` 的 aapt2 增量缓存损坏。删 `obj/<config>/net10.0-android/flat` 重编即好。
+2. **iOS CA1416（`Banner` 需 iOS 14）**：不要用 `#pragma` 压警告，按 `OperatingSystem.IsIOSVersionAtLeast(14)` 分支。
+
+---
+
+## 九、与 v1.0.0 计划稿的差异（重要）
+
+| 项 | 计划稿（v1.0.0） | 实际实现（v1.2.0） |
+| :--- | :--- | :--- |
+| 工程拆分 | `FileTransferApp.UI` + `FileTransferApp.Platforms/{Desktop,Android,iOS}` | `FileTransferApp`（共享 UI）+ 三个独立头项目 |
+| `IStorageService` | `OpenWriteStreamAsync(fileName, totalSize)` | `+ string? relativeDirectory`，且必须走 `SafeRelativePath` |
+| `ITransferEngine` | 无 `relativePath` 参数 | `CreateSendTaskAsync(..., string? relativePath = null)` |
+| 协议版本 | 仅 v1 明文 | **v2 配对加密**，v1 保留兼容；新增 `/security/pair` 与能力令牌 |
+| 加密 | 未设计 | ECDH P-256 + HKDF-SHA256 + AES-GCM-256，请求体 AEAD |
+| 文件夹传输 | 未设计 | 已实现（桌面发送 / 全平台接收 / 路径清洗 / 5000 上限） |
+| 状态机 | 与实现一致 | 增加了 `Failed → Transferring` 重试边 |
+| 端口 | 53317 / 53318 | 一致（未变） |
+| 切片 | 2 MB | 一致（未变） |
+| 缩略图 | 计划"视频首帧" | 实际为图片类 JPEG；视频首帧未实现 |
+| 并发 | 未量化 | 发送并发 2 + 带宽节流（节流暂无 UI 入口） |
+
+---
+
+## 十、后续路线与缺口
+
+**功能缺口**
+1. **移动端发送文件夹**：需要 SAF 目录树逐层 `DocumentFile` 流式读取，不能走本地路径；工作量独立。
+2. **限速设置 UI**：`MaxSendBytesPerSecond` 已有实现但无设置项，属"半成品"。
+3. 空目录不传输、接收同名不自动重命名——当前是刻意的简单策略，若要支持需在协议里加"目录清单"与"命名冲突策略"。
+4. 视频首帧缩略图（现仅图片）。
+
+**安全加固**
+5. 私钥与共享密钥迁到平台安全存储（DPAPI / Keychain / Keystore），`pairs.json` 只留索引。
+6. 加密帧加序号或时间窗，补重放防护。
+7. 配对增加公钥指纹确认（首次连接弹窗比对，或扫码带指纹），把 TOFU 升级为可验证。
+8. 明文路径补逐片 `X-Chunk-Hash` 校验，或对 v1 传输在 UI 明示未加密。
+
+**工程化**
+9. 等 Dependabot 支持移动端 workload 后，把 NuGet 收回自动更新。
+10. 给 `TransferHttpServer` 补并发连接数上限与慢连接超时（当前每连接一 Task，无上限）。
+
+**平台**
+11. Windows 防火墙只注册了 TCP 53318，缺 UDP 53317 入站规则：在"仅放行出站 + 组播被过滤"的严格策略下，对端可能收不到本机心跳（表现为单向可见）。
+12. 公钥指纹（`DeviceCrypto.PublicKeyFingerprint`）接入配对页，让 TOFU 变成可人工核验。
