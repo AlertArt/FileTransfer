@@ -134,3 +134,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: release/*
+          # 自动生成 Release Notes（按 .github/release.yml 的标签分类组织）；
+          # 发布后仍可在网页端编辑正文补充中文说明与已知问题。
+          generate_release_notes: true
