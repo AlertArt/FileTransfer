@@ -73,6 +73,14 @@ Release job 会自动上传：
 - `com.CompanyName.FileTransferApp-Signed.apk`（fat APK）
 - `FileTransferApp-vX.Y.Z-win-x64.zip`
 
+### 发布说明
+
+打 tag 前先把说明写到 `.github/release-notes/<tag>.md`（例如 `v1.3.0.md`），提交进仓库：
+Release job 检测到该文件就以它为正文（`body_path`），否则回退到按标签自动生成。
+
+必须走文件的原因：`softprops/action-gh-release@v3` 在**重跑**发版时，若启用 `generate_release_notes`，
+会用自动生成的笔记覆盖已发布正文——网页端手改的内容会丢。说明入库既可复现，也能让正文可 review。
+
 ## 依赖升级
 
 - **GitHub Actions**：Dependabot 每周自动检查，所有 action 合并成一个 PR。

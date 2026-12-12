@@ -130,10 +130,22 @@ jobs:
           cp artifacts/android-apk/*-Signed.apk release/com.CompanyName.FileTransferApp-Signed.apk
           cp artifacts/win-x64/FileTransferApp-win-x64.zip "release/FileTransferApp-${GITHUB_REF_NAME}-win-x64.zip"
           ls -l release
+      - name: Resolve release notes
+        id: notes
+        # 手写说明优先：存在 .github/release-notes/<tag>.md 就用它，否则回退自动生成。
+        # 必须用 body_path —— action-gh-release v3 在重跑发版时会用自动生成的笔记覆盖已发布正文，
+        # 网页端手改的内容会丢。
+        run: |
+          file=".github/release-notes/${GITHUB_REF_NAME}.md"
+          if [ -f "$file" ]; then
+            echo "body_path=$file" >> "$GITHUB_OUTPUT"
+            echo "使用手写发布说明：$file"
+          else
+            echo "未找到 $file，回退到自动生成"
+          fi
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           files: release/*
-          # 自动生成 Release Notes（按 .github/release.yml 的标签分类组织）；
-          # 发布后仍可在网页端编辑正文补充中文说明与已知问题。
-          generate_release_notes: true
+          body_path: ${{ steps.notes.outputs.body_path }}
+          generate_release_notes: ${{ steps.notes.outputs.body_path == '' }}
