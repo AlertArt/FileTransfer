@@ -1,5 +1,6 @@
 using System.IO;
 using System.Security.Cryptography;
+using FileTransferApp.Core.Security;
 using FileTransferApp.Core.Services.Interfaces;
 using Foundation;
 
@@ -17,9 +18,15 @@ public sealed class IOSStorageService : IStorageService
     public Task<Stream> OpenReadStreamAsync(string fileIdentifier)
         => Task.FromResult<Stream>(new FileStream(fileIdentifier, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, useAsync: true));
 
-    public Task<(Stream Stream, string FinalPath)> OpenWriteStreamAsync(string fileName, long totalSize)
+    public Task<(Stream Stream, string FinalPath)> OpenWriteStreamAsync(string fileName, long totalSize, string? relativeDirectory = null)
     {
-        var finalPath = Path.Combine(GetDefaultReceiveDirectory(), Sanitize(fileName));
+        // 文件夹传输：相对子目录清洗后拼到沙箱 Documents 下，杜绝越界写入
+        var receiveDir = GetDefaultReceiveDirectory();
+        var relative = SafeRelativePath.Normalize(relativeDirectory);
+        if (relative.Length > 0)
+            receiveDir = Path.Combine(receiveDir, relative.Replace('/', Path.DirectorySeparatorChar));
+
+        var finalPath = Path.Combine(receiveDir, Sanitize(fileName));
         Directory.CreateDirectory(Path.GetDirectoryName(finalPath)!);
         var tempPath = TempPathFor(finalPath);
         var fs = new FileStream(tempPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, BufferSize, useAsync: true);

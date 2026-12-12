@@ -122,7 +122,7 @@ public class TransferNotificationBridge_Tests
 
         public Task ApplyControlAsync(string fileId, TransferAction action) => Task.CompletedTask;
         public Task CancelAsync(string fileId) => Task.CompletedTask;
-        public Task<TransferTaskInfo> CreateSendTaskAsync(string filePath, DeviceNode peer, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<TransferTaskInfo> CreateSendTaskAsync(string filePath, DeviceNode peer, CancellationToken ct = default, string? relativePath = null) => throw new NotSupportedException();
         public TransferTaskInfo? GetTask(string fileId) => Tasks.TryGetValue(fileId, out var t) ? t : null;
         public IReadOnlyList<TransferTaskInfo> GetTasks() => Tasks.Values.ToList();
         public Task PauseAsync(string fileId) => Task.CompletedTask;

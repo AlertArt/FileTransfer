@@ -15,12 +15,16 @@ namespace FileTransferApp.Core.Services.Impl;
 /// <summary>发送侧：创建任务 → 计算哈希/缩略图 → /prepare 握手（含 401 自动重配）→ 切片推送 → 续传/重试。</summary>
 public sealed partial class PipelinesTransferEngine
 {
-    public async Task<TransferTaskInfo> CreateSendTaskAsync(string filePath, DeviceNode peer, CancellationToken ct = default)
+    public async Task<TransferTaskInfo> CreateSendTaskAsync(string filePath, DeviceNode peer, CancellationToken ct = default, string? relativePath = null)
     {
         // 快速路径：只获取文件名 + 大小，立即返回任务对象，让 UI 第一时间展示任务卡片。
         // 大文件的 SHA-256 全文件哈希与缩略图生成移到 StartSendAsync 的 Preparing 阶段后台计算，
         // 避免用户选完大文件后"界面无反应很久"。
         var size = await Task.Run(() => _storage.GetFileSize(filePath), ct).ConfigureAwait(false);
+
+        // 相对路径只保留"目录"部分：文件名以 <see cref="TransferTaskInfo.FileName"/> 为准，
+        // 避免发送端文件名与相对路径里的文件名不一致（对端以 FileName 落盘）。
+        var relativeDir = FolderScanner.DirectoryOf(SafeRelativePath.Normalize(relativePath));
 
         var task = new TransferTaskInfo
         {
@@ -34,6 +38,7 @@ public sealed partial class PipelinesTransferEngine
             Direction = TransferDirection.Send,
             Peer = peer,
             LocalPath = filePath,
+            RelativePath = relativeDir.Length == 0 ? null : relativeDir,
             State = TransferState.Created,
             StartedUtc = DateTime.UtcNow,
         };
@@ -113,6 +118,7 @@ public sealed partial class PipelinesTransferEngine
             Sha256 = task.Sha256,
             ThumbnailBase64 = task.ThumbnailBase64,
             ThumbnailMimeType = task.ThumbnailMimeType,
+            RelativePath = task.RelativePath,
         };
 
         SetState(task, TransferState.Preparing, TransferState.WaitingApproval);
@@ -383,6 +389,7 @@ public sealed partial class PipelinesTransferEngine
                 Sha256 = task.Sha256,
                 ThumbnailBase64 = task.ThumbnailBase64,
                 ThumbnailMimeType = task.ThumbnailMimeType,
+                RelativePath = task.RelativePath,
             };
             try
             {

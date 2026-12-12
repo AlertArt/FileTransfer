@@ -22,7 +22,7 @@ public class StaleReceiveCleanupTests
         public List<string> CancelledPaths { get; } = new();
         public bool OpenWriteThrowsSharingViolation { get; set; }
 
-        public Task<(Stream Stream, string FinalPath)> OpenWriteStreamAsync(string fileName, long totalSize)
+        public Task<(Stream Stream, string FinalPath)> OpenWriteStreamAsync(string fileName, long totalSize, string? relativeDirectory = null)
         {
             if (OpenWriteThrowsSharingViolation)
                 throw new IOException("IO_SharingViolation_File, /fake/dir/" + fileName + ".tmp");

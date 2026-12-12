@@ -11,8 +11,12 @@ namespace FileTransferApp.Core.Services.Interfaces;
 public interface ITransferEngine
 {
     // ---- 发送侧 ----
-    /// <summary>创建发送任务：计算 SHA256、生成缩略图、构造握手元数据</summary>
-    Task<TransferTaskInfo> CreateSendTaskAsync(string filePath, DeviceNode peer, CancellationToken ct = default);
+    /// <summary>
+    /// 创建发送任务：计算 SHA256、生成缩略图、构造握手元数据。
+    /// <paramref name="relativePath"/> 为文件夹发送时的相对路径（如 <c>docs/img/a.png</c>），
+    /// 单文件传输留空；接收端据此在接收目录下重建子目录。
+    /// </summary>
+    Task<TransferTaskInfo> CreateSendTaskAsync(string filePath, DeviceNode peer, CancellationToken ct = default, string? relativePath = null);
 
     /// <summary>启动发送：发起 /prepare 握手，根据对端已收切片 Bitmap 推送剩余切片</summary>
     Task StartSendAsync(string fileId, CancellationToken ct = default);

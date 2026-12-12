@@ -23,6 +23,59 @@ public sealed class AvaloniaFilePickerService : IFilePickerService
 
     public async Task<string[]> PickFilesAsync()
     {
+        var provider = ResolveStorageProvider();
+        if (provider is null) return Array.Empty<string>();
+
+        var files = await provider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = _loc.GetString("FilePicker.Title"),
+            AllowMultiple = true
+        });
+
+        return files
+            .Select(f => f.TryGetLocalPath())
+            .Where(p => !string.IsNullOrEmpty(p))
+            .Select(p => p!)
+            .ToArray();
+    }
+
+    /// <summary>
+    /// 目录选择。桌面端可用；移动端（Android/iOS）StorageProvider 的目录选择要么不支持、
+    /// 要么无法拿到可直接读写的本地路径，此时返回 null，由 ViewModel 提示"当前平台不支持"。
+    /// </summary>
+    public async Task<string?> PickFolderAsync()
+    {
+        var provider = ResolveStorageProvider();
+        if (provider is null) return null;
+
+        // Android 走原生 SAF 文件选择器（同名接口另有实现），这里必然不是 Android；
+        // iOS 的 UIDocumentPicker 目录选择无法给出可 System.IO 读取的路径，直接判为不支持。
+        if (OperatingSystem.IsIOS() || OperatingSystem.IsAndroid()) return null;
+
+        try
+        {
+            if (!provider.CanPickFolder) return null;
+
+            var folders = await provider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+            {
+                Title = _loc.GetString("FilePicker.FolderTitle"),
+                AllowMultiple = false
+            });
+
+            return folders
+                .Select(f => f.TryGetLocalPath())
+                .FirstOrDefault(p => !string.IsNullOrEmpty(p));
+        }
+        catch (Exception)
+        {
+            // 平台未实现 / 用户取消后抛出的异常：统一视为"未选择"
+            return null;
+        }
+    }
+
+    /// <summary>按 lifetime 类型反查 StorageProvider（桌面 / 单视图 / Avalonia 12 Activity 三种）。</summary>
+    private static IStorageProvider? ResolveStorageProvider()
+    {
         IStorageProvider? provider = null;
 
         // 策略 1：桌面端：ClassicDesktopStyleApplicationLifetime.MainWindow
@@ -62,18 +115,6 @@ public sealed class AvaloniaFilePickerService : IFilePickerService
             }
         }
 
-        if (provider is null) return Array.Empty<string>();
-
-        var files = await provider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = _loc.GetString("FilePicker.Title"),
-            AllowMultiple = true
-        });
-
-        return files
-            .Select(f => f.TryGetLocalPath())
-            .Where(p => !string.IsNullOrEmpty(p))
-            .Select(p => p!)
-            .ToArray();
+        return provider;
     }
 }

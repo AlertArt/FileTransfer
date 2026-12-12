@@ -9,6 +9,7 @@ using CommunityToolkit.Mvvm.Messaging;
 using FileTransferApp.Core.Messaging;
 using FileTransferApp.Core.Models;
 using FileTransferApp.Core.Protocols;
+using FileTransferApp.Core.Services;
 using FileTransferApp.Core.Services.Impl;
 using FileTransferApp.Core.Services.Interfaces;
 using FileTransferApp.Services;
@@ -50,6 +51,19 @@ public partial class MainViewModel : ObservableObject,
     /// <summary>批量总进度（按字节加权，0-100；仅供参考）。</summary>
     [ObservableProperty] public partial double OverallProgress { get; set; }
     private long _lastAggregateTickMs;
+
+    [ObservableProperty] public partial string? NoticeText { get; set; }
+
+    /// <summary>是否有提示条文字（供 XAML 控制提示条显隐）。</summary>
+    public bool HasNotice => !string.IsNullOrEmpty(NoticeText);
+
+    partial void OnNoticeTextChanged(string? value) => OnPropertyChanged(nameof(HasNotice));
+
+    /// <summary>
+    /// 当前平台是否支持"发送文件夹"。桌面端支持；Android 的 SAF 目录树无法映射为本地路径、
+    /// iOS 的目录选择同样拿不到可读写路径，因此移动端隐藏该入口。
+    /// </summary>
+    public bool SupportsFolderPick => !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS();
 
     [ObservableProperty] public partial string SelfName { get; set; } = string.Empty;
     /// <summary>本机设备类型（"PC"/"Android"等，供"关于"页展示）</summary>
@@ -236,6 +250,87 @@ public partial class MainViewModel : ObservableObject,
         var files = await _filePicker.PickFilesAsync();
         await SendFilesAsync(files);
     }
+
+    /// <summary>
+    /// 选择文件夹并发送：递归展开后逐个建任务（相对路径随 /prepare 传给对端），
+    /// 接收端会在接收目录下重建同样的子目录结构。
+    /// </summary>
+    [RelayCommand]
+    private async Task SendFolderAsync()
+    {
+        if (Devices.SelectedDevice is null) return;
+
+        // 平台不支持时按钮本就隐藏，这里再兜一层（例如未来入口复用）
+        if (!SupportsFolderPick)
+        {
+            ShowNotice(_loc.GetString("Folder.Unsupported"));
+            return;
+        }
+
+        var folder = await _filePicker.PickFolderAsync();
+        if (string.IsNullOrEmpty(folder)) return; // 用户取消
+
+        await SendFolderPathAsync(folder!);
+    }
+
+    /// <summary>发送指定目录（供文件夹选择与后续拖拽目录复用）。</summary>
+    public async Task SendFolderPathAsync(string folderPath)
+    {
+        var device = Devices.SelectedDevice;
+        if (device is null || device.IpAddress is null) return;
+
+        FolderScanResult scan;
+        try
+        {
+            // 递归枚举可能涉及数万次 IO，放到后台线程，避免卡住 UI
+            scan = await Task.Run(() => FolderScanner.Scan(folderPath));
+        }
+        catch (Exception ex)
+        {
+            ShowNotice(_loc.Format("Folder.ScanFailed", ex.Message));
+            return;
+        }
+
+        if (scan.Count == 0)
+        {
+            ShowNotice(_loc.GetString("Folder.Empty"));
+            return;
+        }
+
+        if (scan.Truncated)
+        {
+            // 明确拒绝而不是静默截断：少发文件比发一半更难排查
+            ShowNotice(_loc.Format("Folder.TooMany", FolderScanner.DefaultMaxFiles));
+            return;
+        }
+
+        ShowNotice(_loc.Format("Folder.Queued", scan.Count, scan.TotalBytes / 1024.0 / 1024.0));
+
+        foreach (var entry in scan.Entries)
+        {
+            var task = await _engine.CreateSendTaskAsync(entry.FullPath, device.Device, default, entry.RelativePath);
+            EnsureTransferItem(task.FileId);
+            _ = _engine.StartSendAsync(task.FileId);
+        }
+    }
+
+    /// <summary>显示一条顶部提示（若已有提示会被替换），6 秒后自动消失。</summary>
+    private void ShowNotice(string text)
+    {
+        NoticeText = text;
+        _noticeVersion++;
+        var version = _noticeVersion;
+        _ = Task.Delay(TimeSpan.FromSeconds(6)).ContinueWith(_ =>
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                // 只清除自己这条：期间若又弹了新提示，不要误清
+                if (version == _noticeVersion) NoticeText = null;
+            });
+        }, TaskScheduler.Default);
+    }
+
+    private int _noticeVersion;
 
     /// <summary>发送剪贴板/任意文本：写入临时 .txt 文件后走正常文件传输（对端收到一个文本文件）。</summary>
     public async Task SendTextAsync(string text)

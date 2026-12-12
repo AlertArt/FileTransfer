@@ -511,7 +511,7 @@ public class TransferHttpServerTests
             return Task.CompletedTask;
         }
 
-        public Task<TransferTaskInfo> CreateSendTaskAsync(string filePath, DeviceNode peer, CancellationToken ct = default)
+        public Task<TransferTaskInfo> CreateSendTaskAsync(string filePath, DeviceNode peer, CancellationToken ct = default, string? relativePath = null)
             => throw new NotSupportedException();
 
         public Task StartSendAsync(string fileId, CancellationToken ct = default)

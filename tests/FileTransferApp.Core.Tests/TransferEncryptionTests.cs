@@ -166,7 +166,7 @@ public class TransferEncryptionTests
 #pragma warning restore CS0067
         public Task CancelAsync(string fileId) => Task.CompletedTask;
         public Task ApplyControlAsync(string fileId, TransferAction action) => Task.CompletedTask;
-        public Task<TransferTaskInfo> CreateSendTaskAsync(string filePath, DeviceNode peer, CancellationToken ct = default) => Task.FromResult(new TransferTaskInfo { FileId = Guid.NewGuid().ToString("N") });
+        public Task<TransferTaskInfo> CreateSendTaskAsync(string filePath, DeviceNode peer, CancellationToken ct = default, string? relativePath = null) => Task.FromResult(new TransferTaskInfo { FileId = Guid.NewGuid().ToString("N") });
         public Task PauseAsync(string fileId) => Task.CompletedTask;
         public Task RemoveTaskAsync(string fileId) => Task.CompletedTask;
         public Task RetryAsync(string fileId) => Task.CompletedTask;

@@ -4,6 +4,7 @@ using FileTransferApp.Core.Diagnostics;
 using FileTransferApp.Core.Messaging;
 using FileTransferApp.Core.Models;
 using FileTransferApp.Core.Protocols;
+using FileTransferApp.Core.Security;
 using FileTransferApp.Core.Services.Interfaces;
 
 namespace FileTransferApp.Core.Services.Impl;
@@ -35,6 +36,7 @@ public sealed partial class PipelinesTransferEngine
             Sha256 = prepare.Sha256,
             ThumbnailBase64 = prepare.ThumbnailBase64,
             ThumbnailMimeType = prepare.ThumbnailMimeType,
+            RelativePath = prepare.RelativePath,
         };
 
         var (accepted, savePath) = await _approval.RequestApprovalAsync(metadata, peer.DeviceName).ConfigureAwait(false);
@@ -44,11 +46,14 @@ public sealed partial class PipelinesTransferEngine
         }
 
         var fileName = savePath ?? prepare.FileName;
+        // 文件夹传输的相对子目录：一律清洗后再拼落盘路径，防止对端用 ../ 逃逸接收目录。
+        var relativeDir = SafeRelativePath.Normalize(prepare.RelativePath);
         // 保护：发送端在本端未完成时重发同名文件（携带新 FileId），旧任务仍持有 .tmp 写入流句柄，
         // 若直接 OpenWriteStreamAsync 会抛 IO_SharingViolation → /prepare 500。
-        // 此处先将同名且未完成的接收任务取消并释放流，其语义由新任务取代。
-        await CleanupStaleReceiveTasksByNameAsync(fileName).ConfigureAwait(false);
-        var (stream, finalPath) = await _storage.OpenWriteStreamAsync(fileName, prepare.FileSize).ConfigureAwait(false);
+        // 此处先将"同目录同名"且未完成的接收任务取消并释放流，其语义由新任务取代
+        // （必须连同相对目录一起比较，否则文件夹内不同子目录的同名文件会互相误杀）。
+        await CleanupStaleReceiveTasksByNameAsync(fileName, relativeDir).ConfigureAwait(false);
+        var (stream, finalPath) = await _storage.OpenWriteStreamAsync(fileName, prepare.FileSize, relativeDir).ConfigureAwait(false);
         _receiveStreams[prepare.FileId] = stream;
 
         var task = new TransferTaskInfo
@@ -63,6 +68,7 @@ public sealed partial class PipelinesTransferEngine
             Direction = TransferDirection.Receive,
             Peer = peer,
             LocalPath = finalPath,
+            RelativePath = relativeDir.Length == 0 ? null : relativeDir,
             State = TransferState.Created,
             StartedUtc = DateTime.UtcNow,
         };
@@ -169,17 +175,18 @@ public sealed partial class PipelinesTransferEngine
     /// 将 .tmp 重命名为最终文件或 CancelWriteAsync 已删除），无需干涉，应继续展示在 UI。
     /// 注意：全程 async（此前用 GetAwaiter().GetResult() 同步阻塞接收线程，存在卡死风险）。
     /// </summary>
-    private async Task CleanupStaleReceiveTasksByNameAsync(string fileName)
+    private async Task CleanupStaleReceiveTasksByNameAsync(string fileName, string relativeDir)
     {
         if (string.IsNullOrWhiteSpace(fileName)) return;
         var stale = _tasks.Values
             .Where(t => t.Direction == TransferDirection.Receive &&
                         string.Equals(t.FileName, fileName, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(t.RelativePath ?? string.Empty, relativeDir, StringComparison.OrdinalIgnoreCase) &&
                         !TransferStateMachine.IsTerminal(t.State))
             .ToList();
         foreach (var task in stale)
         {
-            FtaTrace.Info("FTA.RECV", $"cleanup stale receive task '{fileName}' fileId={task.FileId} state={task.State}");
+            FtaTrace.Info("FTA.RECV", $"cleanup stale receive task '{relativeDir}/{fileName}' fileId={task.FileId} state={task.State}");
             CloseReceiveStream(task.FileId);
 
             try { task.PauseCts?.Cancel(); } catch { /* ignore */ }

@@ -186,12 +186,24 @@
                         </DockPanel>
 
                         <!-- 主操作按钮（紧凑模式也能用） -->
-                        <Button DockPanel.Dock="Bottom"
-                                Classes="Primary"
-                                Content="{svc:Localize Key=SelectFileAndSend}"
-                                Command="{Binding SendFileCommand}"
-                                IsEnabled="{Binding Devices.SelectedDevice, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                Margin="0,10,0,0" />
+                        <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,10,0,0">
+                            <Button Classes="Primary"
+                                    Content="{svc:Localize Key=SelectFileAndSend}"
+                                    Command="{Binding SendFileCommand}"
+                                    IsEnabled="{Binding Devices.SelectedDevice, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                            <!-- 文件夹发送：仅桌面端提供（移动端 SAF 目录树无法映射本地路径） -->
+                            <Button Content="{svc:Localize Key=SelectFolderSend}"
+                                    Command="{Binding SendFolderCommand}"
+                                    IsVisible="{Binding SupportsFolderPick}"
+                                    IsEnabled="{Binding Devices.SelectedDevice, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center"
+                                    Padding="0,9"
+                                    Background="{DynamicResource Brush.SurfaceAlt}"
+                                    BorderBrush="{DynamicResource Brush.Border}"
+                                    BorderThickness="1"
+                                    CornerRadius="{DynamicResource Radius.Md}" />
+                        </StackPanel>
 
                         <!-- 直连输入区 -->
                         <Border DockPanel.Dock="Bottom"
@@ -330,6 +342,20 @@
                                         IsVisible="{Binding HasPaused}" />
                             </StackPanel>
                         </DockPanel>
+
+                        <!-- 顶部提示条（文件夹发送失败/排队提示等，6 秒自动消失） -->
+                        <Border DockPanel.Dock="Top"
+                                IsVisible="{Binding HasNotice}"
+                                Background="{DynamicResource Brush.SurfaceAlt}"
+                                BorderBrush="{DynamicResource Brush.Border}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource Radius.Md}"
+                                Padding="10,7"
+                                Margin="0,0,0,8">
+                            <TextBlock Text="{Binding NoticeText}"
+                                       Classes="Muted"
+                                       TextWrapping="Wrap" />
+                        </Border>
 
                         <!-- +++++ 传输列表内容区：空态提示 + 列表 +++++ -->
                         <Grid>

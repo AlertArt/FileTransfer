@@ -23,6 +23,12 @@ public sealed class TransferTaskInfo
     /// <summary>发送端源路径 / 接收端目标路径</summary>
     public string? LocalPath { get; set; }
 
+    /// <summary>
+    /// 文件夹发送时的相对子目录（<c>/</c> 分隔）。发送端由文件夹扫描结果写入，
+    /// 接收端来自 <c>/prepare</c> 并经安全清洗；单文件传输时为空。
+    /// </summary>
+    public string? RelativePath { get; set; }
+
     /// <summary>接收端临时文件路径 (.tmp)</summary>
     public string? TempPath { get; set; }
 

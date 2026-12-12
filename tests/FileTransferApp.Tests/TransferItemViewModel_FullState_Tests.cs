@@ -196,7 +196,7 @@ public class TransferItemViewModel_StateFlags_Tests
 #pragma warning restore CS0067
         public Task ApplyControlAsync(string fileId, TransferAction action) => Task.CompletedTask;
         public Task CancelAsync(string fileId) => Task.CompletedTask;
-        public Task<TransferTaskInfo> CreateSendTaskAsync(string filePath, DeviceNode peer, CancellationToken ct = default) => throw new System.NotSupportedException();
+        public Task<TransferTaskInfo> CreateSendTaskAsync(string filePath, DeviceNode peer, CancellationToken ct = default, string? relativePath = null) => throw new System.NotSupportedException();
         public TransferTaskInfo? GetTask(string fileId) => null;
         public IReadOnlyList<TransferTaskInfo> GetTasks() => Array.Empty<TransferTaskInfo>();
         public Task PauseAsync(string fileId) => Task.CompletedTask;

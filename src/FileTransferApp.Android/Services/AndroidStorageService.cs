@@ -1,6 +1,7 @@
 using System.IO;
 using System.Security.Cryptography;
 using Android.Content;
+using FileTransferApp.Core.Security;
 using FileTransferApp.Core.Services.Interfaces;
 
 namespace FileTransferApp.Android.Services;
@@ -23,10 +24,13 @@ public sealed class AndroidStorageService : IStorageService
     public Task<Stream> OpenReadStreamAsync(string fileIdentifier)
         => Task.FromResult<Stream>(new FileStream(fileIdentifier, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, useAsync: true));
 
-    public Task<(Stream Stream, string FinalPath)> OpenWriteStreamAsync(string fileName, long totalSize)
+    public Task<(Stream Stream, string FinalPath)> OpenWriteStreamAsync(string fileName, long totalSize, string? relativeDirectory = null)
     {
         var safeName = Sanitize(fileName);
-        var dir = GetDefaultReceiveDirectory();
+        // 文件夹传输：相对子目录清洗后拼到接收目录；公共目录降级时同样保留子目录结构
+        var relative = SafeRelativePath.Normalize(relativeDirectory);
+        var subDir = relative.Length == 0 ? string.Empty : relative.Replace('/', Path.DirectorySeparatorChar);
+        var dir = Path.Combine(GetDefaultReceiveDirectory(), subDir);
         var finalPath = Path.Combine(dir, safeName);
 
         // 确保目录存在
@@ -41,8 +45,8 @@ public sealed class AndroidStorageService : IStorageService
         }
         catch (UnauthorizedAccessException)
         {
-            // 公共 Download 目录无写权限 → 降级到应用私有外存
-            var fallbackDir = GetFallbackReceiveDirectory();
+            // 公共 Download 目录无写权限 → 降级到应用私有外存（保留相同子目录结构）
+            var fallbackDir = Path.Combine(GetFallbackReceiveDirectory(), subDir);
             Directory.CreateDirectory(fallbackDir);
             finalPath = Path.Combine(fallbackDir, safeName);
             tempPath = TempPathFor(finalPath);

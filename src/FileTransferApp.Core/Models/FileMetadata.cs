@@ -16,6 +16,12 @@ public sealed class FileMetadata
     public string? ThumbnailBase64 { get; set; }
     public string? ThumbnailMimeType { get; set; }
 
+    /// <summary>
+    /// 文件夹发送时的相对子目录（<c>/</c> 分隔，不含文件名）。为 null/空表示直接落在接收目录，
+    /// 与旧版本对端（不认识该字段）互通时恒为 null。
+    /// </summary>
+    public string? RelativePath { get; set; }
+
     [JsonIgnore]
     public int TotalChunks => FileSize <= 0
         ? 0
@@ -32,6 +38,12 @@ public sealed class PrepareRequest
     public string Sha256 { get; set; } = string.Empty;
     public string? ThumbnailBase64 { get; set; }
     public string? ThumbnailMimeType { get; set; }
+
+    /// <summary>
+    /// 文件夹发送时的相对子目录（<c>/</c> 分隔）。可选字段：旧版本对端反序列化时忽略，
+    /// 接收端必须经 <c>SafeRelativePath.Normalize</c> 清洗后才可用于拼接落盘路径。
+    /// </summary>
+    public string? RelativePath { get; set; }
 }
 
 /// <summary>/prepare 响应体：接收端是否同意并回传已存在的切片索引以进行续传</summary>

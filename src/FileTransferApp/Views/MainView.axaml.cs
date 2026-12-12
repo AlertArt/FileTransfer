@@ -185,18 +185,35 @@ public partial class MainView : UserControl
         if (DataContext is not MainViewModel vm) return;
 
         var paths = new List<string>();
+        var folders = new List<string>();
         var files = e.DataTransfer.TryGetFiles();
         if (files is not null)
         {
             foreach (var f in files)
             {
-                if (f.Path.IsFile) paths.Add(f.Path.LocalPath);
+                // 拖进来的可能是目录：桌面端支持整目录递归发送。
+                // 用 File/Directory.Exists 判定而非存储项类型判断，兼容各平台 StorageItem 实现差异。
+                var local = f.Path.LocalPath;
+                if (Directory.Exists(local)) folders.Add(local);
+                else if (File.Exists(local)) paths.Add(local);
             }
         }
 
         e.Handled = true;
-        if (paths.Count > 0)
-            await vm.SendFilesAsync(paths.ToArray());
+
+        try
+        {
+            if (paths.Count > 0)
+                await vm.SendFilesAsync(paths.ToArray());
+
+            foreach (var folder in folders)
+                await vm.SendFolderPathAsync(folder);
+        }
+        catch (Exception ex)
+        {
+            // async void 内异常外泄会导致进程闪退（Android 尤为明显）
+            System.Diagnostics.Trace.WriteLine($"FTA.FILE: Drop FAIL: {ex}");
+        }
     }
 
     /// <summary>双击已完成的接收卡片：使用系统默认程序打开已保存的文件</summary>
