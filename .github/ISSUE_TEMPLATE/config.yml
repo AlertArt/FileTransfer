@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用与排障文档
+    url: https://github.com/AlertArt/FileTransfer#-故障排查
+    about: 握手失败、收不到设备、安装解析包失败等常见问题，先看 README 的故障排查章节

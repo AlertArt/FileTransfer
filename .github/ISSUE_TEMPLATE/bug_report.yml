@@ -1,0 +1,83 @@
+name: Bug 报告
+description: 报告一个可复现的缺陷（传输失败、设备发现异常、UI 问题等）
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请尽量把「复现步骤 + 日志 + 环境」补齐，定位会快很多。
+
+        **排查提示**
+        - 传输相关：两端都要看日志（应用内「设置 → 日志」，开启「详细日志」后复现一次）
+        - 收不到设备：先确认同网段可互 ping；家用路由器 AP 隔离会阻断 UDP，可改用「手动直连」
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 已搜索现有 Issue，未发现重复
+          required: true
+        - label: 使用的是最新 Release（当前为 v1.1.9）
+          required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 出问题的平台
+      multiple: true
+      options:
+        - Windows
+        - Android
+        - iOS
+        - 其他（Linux / macOS）
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本
+      description: 设置 → 关于 页面可查看
+      placeholder: v1.1.9
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. A 设备（Windows）打开应用
+        2. B 设备（Android）点击「选择文件并发送」...
+        3. 观察到 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志
+      description: 应用内「设置 → 日志」→ 复制，粘贴关键片段（请删掉不希望公开的路径、IP）
+      render: text
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息
+      description: 网络环境（同网段/AP 隔离/热点）、文件大小与类型、是否已配对、截图等

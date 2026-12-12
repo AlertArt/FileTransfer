@@ -476,3 +476,7 @@ build/android/merge_and_sign.py
 
 # Design document exports
 *.pdf
+
+# 敏感信息扫描产物（报告 + 备份，禁止提交）
+.scrub-out/
+.scrub-backup/

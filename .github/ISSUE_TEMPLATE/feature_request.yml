@@ -1,0 +1,45 @@
+name: 功能建议
+description: 提出新功能或体验改进建议
+title: "[feat] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        建议前先看一眼 Roadmap（README / Issue 列表），避免与已有计划重复。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你遇到的场景 / 痛点
+      description: 描述真实使用场景比描述方案更有价值
+      placeholder: 例如：给同事发一整个项目文件夹时，只能逐个选文件，很麻烦
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的方案
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 考虑过的替代方案
+      description: 目前你是怎么绕过这个问题的？
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 影响范围
+      options:
+        - 传输核心（协议 / 引擎 / 断点续传）
+        - 设备发现与连接
+        - UI / 交互体验
+        - Android 平台能力
+        - iOS 平台能力
+        - 工程化 / 构建发布
+    validations:
+      required: true

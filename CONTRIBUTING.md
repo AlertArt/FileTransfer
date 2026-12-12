@@ -1,0 +1,83 @@
+# 贡献指南
+
+## 环境
+
+| 目标 | 需要 |
+|------|------|
+| 全解决方案 | .NET 10 SDK |
+| Android | Android SDK (API 36 build-tools) + JDK 21 |
+| iOS | macOS + Xcode |
+| 桌面 | Windows 10+（`net10.0-windows` 才含系统 Toast / 防火墙注册） |
+
+## 本地构建与测试
+
+```bash
+dotnet build FileTransferApp.slnx -c Debug
+dotnet test  FileTransferApp.slnx -c Debug
+```
+
+当前基线：**369 个测试用例**（Core 346 + UI 23），构建应保持 0 错误、0 新增警告。
+
+> 踩坑记录：Android 构建若报 `APT2098 ... .xml.flat: failed to open file`，是 `obj/.../flat` 里的 aapt2 增量缓存损坏，删掉该目录重编即可，不是资源本身的问题。
+
+## 提交信息
+
+采用 Conventional Commits，便于从历史生成 Release Notes：
+
+```
+feat(engine): 文件夹递归发送
+fix(android): 前台服务在断网后重建
+perf(discovery): 空闲心跳降频
+refactor(di): 统一 ServiceConfiguration 装配
+docs / chore / test / build / ci
+```
+
+作用域常用：`core` `protocol` `engine` `discovery` `ui` `android` `ios` `desktop` `ci`。
+
+## 分支保护（维护者设置）
+
+仓库 → Settings → Branches → 为 `main` 添加规则：
+
+- **Require a pull request before merging**：至少 1 个 review
+- **Require status checks to pass**：勾选 `test` / `android` / `windows`（CI 的三个 job 名）
+- **Require branches to be up to date before merging**
+- **Require linear history**（配合 squash merge）
+- **Do not allow bypassing the above settings**
+- 禁止 force push、禁止删除 `main`
+
+单人维护时若不启用 PR 强制，至少保留 `Require status checks`，避免红着 CI 打 tag。
+
+## 发版流程
+
+版本号分布在 4 处，必须同步：
+
+| 文件 | 字段 |
+|------|------|
+| `src/FileTransferApp/FileTransferApp.csproj` | `<Version>` |
+| `src/FileTransferApp.Core/FileTransferApp.Core.csproj` | `<Version>` |
+| `src/FileTransferApp.Desktop/FileTransferApp.Desktop.csproj` | `<Version>` |
+| `src/FileTransferApp.Android/FileTransferApp.Android.csproj` | `<ApplicationDisplayVersion>` + `<ApplicationVersion>`（整数，单调递增） |
+
+```bash
+# 1. 改完版本号，本地构建 + 测试
+git commit -am "release: v1.2.0"
+git push origin main
+
+# 2. 等 main 上 CI 变绿后打 tag（tag 会触发 Release job 自动打包并发版）
+git tag v1.2.0
+git push origin v1.2.0
+```
+
+Release job 会自动上传：
+
+- `com.CompanyName.FileTransferApp-Signed.apk`（fat APK）
+- `FileTransferApp-vX.Y.Z-win-x64.zip`
+
+## 改动协议时
+
+`ProtocolConstants` / 请求头 / `/prepare` 请求体属于线上协议，旧版对端必须仍能互通：
+
+1. 新增字段一律**可选**，缺失时走默认值（参考 `X-Protocol` 缺失即视为 v1）
+2. 不要复用已有字段改变语义
+3. 在 PR 描述里写清「旧版本对端会发生什么」
+4. 同步更新 `README.md` 的通信协议章节
