@@ -1,0 +1,37 @@
+# Release Notes 自动分类模板
+# 用法：在 GitHub 创建 Release 时点 "Generate release notes"，
+# 会按 PR 标签把变更归入下面各类；未匹配的进 "其他变更"。
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+  categories:
+    - title: 🚀 新特性
+      labels:
+        - feat
+        - enhancement
+    - title: 🐛 缺陷修复
+      labels:
+        - fix
+        - bug
+    - title: ⚡ 性能与重构
+      labels:
+        - perf
+        - refactor
+    - title: 🔐 安全与协议
+      labels:
+        - security
+    - title: 📱 平台适配
+      labels:
+        - android
+        - ios
+        - desktop
+    - title: 📄 文档与工程化
+      labels:
+        - docs
+        - chore
+        - ci
+        - dependencies
+    - title: 其他变更
+      labels:
+        - "*"
