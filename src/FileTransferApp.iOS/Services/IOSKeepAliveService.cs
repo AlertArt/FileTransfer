@@ -166,8 +166,18 @@ public sealed class IOSKeepAliveService : IPlatformKeepAliveService
             UNNotification notification,
             Action<UNNotificationPresentationOptions> completionHandler)
         {
-            // App 在前台时也展示横幅（否则完成通知不显示）
-            completionHandler(UNNotificationPresentationOptions.Banner | UNNotificationPresentationOptions.Sound);
+            // App 在前台时也展示横幅（否则完成通知不显示）。
+            // Banner 自 iOS 14 起可用；iOS 13 上必须降级为 Alert，否则旧设备前台通知直接不显示。
+            if (OperatingSystem.IsIOSVersionAtLeast(14))
+            {
+                completionHandler(UNNotificationPresentationOptions.Banner | UNNotificationPresentationOptions.Sound);
+            }
+            else
+            {
+#pragma warning disable CS0618 // Alert 在 iOS 14+ 已废弃，但 iOS 13 分支必须用它
+                completionHandler(UNNotificationPresentationOptions.Alert | UNNotificationPresentationOptions.Sound);
+#pragma warning restore CS0618
+            }
         }
 
         public override void DidReceiveNotificationResponse(
