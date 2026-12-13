@@ -49,6 +49,10 @@ docs / chore / test / build / ci
 
 ## 发版流程
 
+> **打 tag 不是例行动作，而是「发布决策」**。日常提交（feat / fix / chore / docs 等）
+> 直接推 `main` 即可，**不需要每次提交都打 tag**。只有攒够一批用户可见变更、
+> 决定对外发布新版本时，才提版本号并打 tag。
+
 版本号分布在 4 处，必须同步：
 
 | 文件 | 字段 |
@@ -63,7 +67,7 @@ docs / chore / test / build / ci
 git commit -am "release: v1.2.0"
 git push origin main
 
-# 2. 等 main 上 CI 变绿后打 tag（tag 会触发 Release job 自动打包并发版）
+# 2. 等 main 上 CI 变绿后，仅在确认发布时才打 tag（tag 会触发 Release job 自动打包并发版）
 git tag v1.2.0
 git push origin v1.2.0
 ```

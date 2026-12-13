@@ -182,7 +182,7 @@ DI 装配只有一个入口：`ServiceConfiguration.BuildProvider(deviceName, de
 | `chunk-gcm` | 每片请求体是 GCM 认证帧 → 发送端可**跳过整文件 SHA-256 预哈希**（首包延迟从数十秒降到 ~0） |
 | `resume` | 支持切片 Bitmap 续传 |
 
-> 注：接收端目前**不单独校验** `X-Chunk-Hash`；v2 的完整性由 GCM tag 保证，v1 明文路径下该头仅作调试信息（§5 列为缺口）。
+> 注：v2 的完整性由 GCM tag 保证（发送端不携带 `X-Chunk-Hash`）；v1 明文路径发送端携带该头，接收端**写盘前校验**（SHA-256，不匹配回 400 拒绝该片，不落盘）。
 
 ### 3.5 文件夹传输的协议扩展
 
@@ -254,7 +254,7 @@ Completed             BytesTransferred = TotalBytes，发 TransferCompletedMessa
 | 切片大小 | 2 MB | `ProtocolConstants.ChunkSize` |
 | Pipelines 缓冲 | 64 KB | `ReceiveBufferSize` |
 | 进度推送 | 100 ms 或推进 ≥5%（任一满足） | `ProgressPublishIntervalMs` / `ProgressStepRatio` |
-| 带宽限速 | 默认 0（不限），`MaxSendBytesPerSecond` 可运行期调整 | `BandwidthThrottle` |
+| 带宽限速 | 默认 0（不限），`MaxSendBytesPerSecond` 可运行期调整，设置页提供字节/秒入口（持久化于 `ISettingsStore`） | `BandwidthThrottle` |
 
 > 进度限频必须同时保留"步进"条件：纯时间限频在局域网快传（<100 ms 完成）时会吞掉全部中间帧，UI 只见 0%→100%。
 
@@ -280,9 +280,9 @@ Created → Preparing → WaitingApproval → Transferring ⇄ Paused
 | 路径穿越 | `SafeRelativePath`：丢绝对路径/盘符/UNC、剔 `..`、限深 16、段长 96、替换非法字符与 `CON/NUL/COM1…` 保留名；三端 `IStorageService` 强制走它 | 已覆盖；新增平台实现必须复用，禁止自行拼路径 |
 | 密钥保存 | `pairs.json` 存 base64 共享密钥；`identity` 存 PKCS#8 私钥 | **未用平台安全存储**（DPAPI/Keychain/Keystore）。缺口，见 §10 |
 | 重放防护 | 每请求独立随机 nonce，无序号/时间窗 | GCM 保证完整性，但**未防重放**。请求幂等性有限（重复 `/chunk` 只是重写同偏移），实际影响小，仍列缺口 |
-| 配对身份 | TOFU 自动配对，不校验公钥指纹 | 同网段攻击者可中间人。`DeviceCrypto.PublicKeyFingerprint` 已实现但**未接入任何 UI/日志**（目前是死代码），实际没有任何人工核对手段 |
+| 配对身份 | TOFU 自动配对，配对页展示公钥短指纹供人工核验 | 同网段攻击者可中间人。指纹仅作展示比对（v1.2.1 起），未做首次配对强制确认，仍列缺口 #6 |
 | 明文降级 | 对端 v1 或 `/pair` 404 → 明文 | 可用性优先的设计；敏感场景应在 UI 明示"本次传输未加密" |
-| 明文 chunk 哈希 | `X-Chunk-Hash` 仅 v1 发送，接收端未校验 | 明文路径缺少逐片完整性校验，最终靠整文件 SHA-256 兜底 |
+| 明文 chunk 哈希 | `X-Chunk-Hash` v1 发送，接收端写盘前校验（SHA-256），不匹配回 400 拒绝该片 | 已补逐片完整性；未做坏片自动重传（靠发送端整体重试） |
 | 端口固定 | 53317 / 53318 硬编码 | 便于防火墙规则与扫码直连；同机多实例会冲突 |
 | 请求面上限 | 头部 1 MB、body 由 `Content-Length` 决定 | 切片请求为 2 MB 级，注意别把单请求上限调得过高 |
 
@@ -291,7 +291,7 @@ Created → Preparing → WaitingApproval → Transferring ⇄ Paused
 ## 六、平台落地
 
 ### Windows
-- **防火墙**：`WindowsFirewallRegistrar` 首次运行注册入站规则，但**只注册了 TCP 53318**（传输面），未注册 UDP 53317（发现面）——见 §10 缺口 #11。规则名固定 `FileTransferApp`，非管理员权限下 `netsh` 静默失败并写 Trace，不影响启动。
+- **防火墙**：`WindowsFirewallRegistrar` 首次运行注册两条入站规则——`FileTransferApp-TCP`（TCP 53318 传输面）与 `FileTransferApp-UDP`（UDP 53317 发现面），并清理旧版单一规则 `FileTransferApp`。非管理员权限下 `netsh` 静默失败并写 Trace，不影响启动。
 - **通知**：`WindowsNotificationService` 发 Toast；`TransferNotificationBridge` 统一节流 900 ms。
 - **拖拽**：`MainView` 处理 `DragDrop.DropEvent`；**判定必须用 `f.Path.IsFolder` / `IsFile`，不能用 `Uri.IsFile`**（后者表示"是否 file:// 协议"，对目录同样为 true —— 这是 v1.2.0 修掉的真 bug）。
 - **日志**：`RollingFileTraceListener` 落 `%LOCALAPPDATA%/FileTransferApp/fta.trace.log`，按大小滚动。
@@ -384,22 +384,21 @@ TransferThumbnailUpdatedMessage(string FileId, string ThumbnailBase64, string? M
 
 ## 十、后续路线与缺口
 
+> v1.2.1 已落地：限速设置 UI、Windows 防火墙 UDP 规则、配对页公钥指纹展示、明文分片哈希校验（仅拒绝）。
+> 下列为剩余缺口。
+
 **功能缺口**
 1. **移动端发送文件夹**：需要 SAF 目录树逐层 `DocumentFile` 流式读取，不能走本地路径；工作量独立。
-2. **限速设置 UI**：`MaxSendBytesPerSecond` 已有实现但无设置项，属"半成品"。
-3. 空目录不传输、接收同名不自动重命名——当前是刻意的简单策略，若要支持需在协议里加"目录清单"与"命名冲突策略"。
-4. 视频首帧缩略图（现仅图片）。
+2. 空目录不传输、接收同名不自动重命名——当前是刻意的简单策略，若要支持需在协议里加"目录清单"与"命名冲突策略"。
+3. 视频首帧缩略图（现仅图片）。
 
 **安全加固**
-5. 私钥与共享密钥迁到平台安全存储（DPAPI / Keychain / Keystore），`pairs.json` 只留索引。
-6. 加密帧加序号或时间窗，补重放防护。
-7. 配对增加公钥指纹确认（首次连接弹窗比对，或扫码带指纹），把 TOFU 升级为可验证。
-8. 明文路径补逐片 `X-Chunk-Hash` 校验，或对 v1 传输在 UI 明示未加密。
+4. 私钥与共享密钥迁到平台安全存储（DPAPI / Keychain / Keystore），`pairs.json` 只留索引。
+5. 加密帧加序号或时间窗，补重放防护。
+6. 配对增加公钥指纹**强制确认**（首次连接弹窗比对，或扫码带指纹），把 TOFU 升级为可验证；当前仅展示指纹供人工比对。
+7. 明文分片哈希校验已实现「拒绝坏片」，但未做坏片自动重传——损坏片需发送端整体重试（或后续补单片重传）。
 
 **工程化**
-9. 等 Dependabot 支持移动端 workload 后，把 NuGet 收回自动更新。
-10. 给 `TransferHttpServer` 补并发连接数上限与慢连接超时（当前每连接一 Task，无上限）。
+8. 等 Dependabot 支持移动端 workload 后，把 NuGet 收回自动更新。
+9. 给 `TransferHttpServer` 补并发连接数上限与慢连接超时（当前每连接一 Task，无上限）。
 
-**平台**
-11. Windows 防火墙只注册了 TCP 53318，缺 UDP 53317 入站规则：在"仅放行出站 + 组播被过滤"的严格策略下，对端可能收不到本机心跳（表现为单向可见）。
-12. 公钥指纹（`DeviceCrypto.PublicKeyFingerprint`）接入配对页，让 TOFU 变成可人工核验。
