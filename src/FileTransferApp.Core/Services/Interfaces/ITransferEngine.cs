@@ -35,8 +35,12 @@ public interface ITransferEngine
     /// <summary>接收端收到 /prepare 后注册任务：请求 UI 审批，打开写入流，回传已存在切片 Bitmap 以进行续传</summary>
     Task<PrepareResponse> RegisterReceiveTaskAsync(PrepareRequest prepare, DeviceNode peer);
 
-    /// <summary>接收端写入一个切片（Pipelines 零拷贝落盘），更新进度与 Bitmap</summary>
-    Task<bool> WriteChunkAsync(string fileId, int chunkIndex, int totalChunks, ReadOnlyMemory<byte> data);
+    /// <summary>
+    /// 接收端写入一个切片（Pipelines 零拷贝落盘），更新进度与 Bitmap。
+    /// <paramref name="expectedChunkHash"/>：发送端随 /chunk 携带的 X-Chunk-Hash（SHA-256 hex，小写）。
+    /// 非空时校验写入数据，不匹配则抛 <see cref="System.IO.InvalidDataException"/>，由服务层回 400 拒绝该片（不落盘）。
+    /// </summary>
+    Task<bool> WriteChunkAsync(string fileId, int chunkIndex, int totalChunks, ReadOnlyMemory<byte> data, string? expectedChunkHash = null);
 
     /// <summary>接收端应用控制命令</summary>
     Task ApplyControlAsync(string fileId, TransferAction action);
@@ -44,6 +48,9 @@ public interface ITransferEngine
     // ---- 查询 ----
     IReadOnlyList<TransferTaskInfo> GetTasks();
     TransferTaskInfo? GetTask(string fileId);
+
+    /// <summary>发送带宽上限（字节/秒）；0 表示不限速。运行期可调整，立即作用于后续切片推送。</summary>
+    long MaxSendBytesPerSecond { get; set; }
 
     /// <summary>状态变更通知（FSM 流转）</summary>
     event EventHandler<TransferStatusChangedMessage>? StateChanged;

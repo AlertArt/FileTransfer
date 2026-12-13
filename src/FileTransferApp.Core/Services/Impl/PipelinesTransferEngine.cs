@@ -141,6 +141,12 @@ public sealed partial class PipelinesTransferEngine : ITransferEngine
         return Convert.ToHexString(h).ToLowerInvariant();
     }
 
+    private static string ComputeChunkHash(ReadOnlySpan<byte> data)
+    {
+        var h = SHA256.HashData(data);
+        return Convert.ToHexString(h).ToLowerInvariant();
+    }
+
     // ===================== 查询 / 状态 / 事件 =====================
 
     public IReadOnlyList<TransferTaskInfo> GetTasks() => _tasks.Values.ToList();

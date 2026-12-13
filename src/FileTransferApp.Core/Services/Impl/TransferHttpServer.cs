@@ -1,5 +1,6 @@
 using System.Net;
 using System.Diagnostics;
+using System.IO;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
@@ -172,11 +173,20 @@ public sealed class TransferHttpServer : ITransferServer
             var task = _engine.GetTask(fileId);
             if (task is null) return (404, Serialize(new ErrorResponse { Error = "任务不存在，请先 /prepare" }));
 
-            var ok = await _engine.WriteChunkAsync(fileId, chunkIndex, task.TotalChunks, req.Body)
+            // 发送端可能携带分片哈希（v1 明文路径），用于接收端写盘前校验完整性。
+            req.Headers.TryGetValue(ProtocolConstants.HeaderChunkHash, out var chunkHash);
+
+            var ok = await _engine.WriteChunkAsync(fileId, chunkIndex, task.TotalChunks, req.Body, chunkHash)
                 .ConfigureAwait(false);
             return ok
                 ? (200, Serialize(new ChunkResponse { ChunkIndex = chunkIndex, Status = "Success" }))
                 : (409, Serialize(new ErrorResponse { Error = "已暂停或已取消，拒绝写入" }));
+        }
+        catch (InvalidDataException ex)
+        {
+            // 分片哈希校验失败：数据在传输中损坏或遭篡改，拒绝该片（400），发送端据此感知坏片。
+            Trace.TraceWarning($"[FTA.HTTP] /chunk hash mismatch: {ex.Message}");
+            return (400, Serialize(new ErrorResponse { Error = ex.Message }));
         }
         catch (Exception ex)
         {

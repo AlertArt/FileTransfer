@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using FileTransferApp.Core.Services.Interfaces;
 using FileTransferApp.Services;
@@ -9,12 +10,15 @@ using Microsoft.Extensions.DependencyInjection;
 namespace FileTransferApp.Views;
 
 /// <summary>
-/// 设置页：主题 / 多语言 / 导出日志 / 关于，通过 OverlayPane 全屏展示。
+/// 设置页：主题 / 多语言 / 发送限速 / 导出日志 / 关于，通过 OverlayPane 全屏展示。
 /// 日志、关于 的具体导航由外部订阅 LogsRequested / AboutRequested 处理，
 /// 由 MainView 在 ShowOverlay 时挂接。
 /// </summary>
 public partial class SettingsView : UserControl
 {
+    /// <summary>发送限速持久化 key（ISettingsStore，JSON 字符串存字节数）。</summary>
+    private const string RateLimitKey = "send-rate-limit";
+
     /// <summary>用户点击"导出日志 / 查看日志"。</summary>
     public event EventHandler? LogsRequested;
 
@@ -32,6 +36,7 @@ public partial class SettingsView : UserControl
         InitializeComponent();
         InitializeLanguageCombo();
         InitializeThemeCombo();
+        InitializeRateLimitBox();
         // 监听语言切换：实时刷新主题下拉项文案（跟随系统/浅色/深色随语言变化）
         LocalizationService.Instance.PropertyChanged += OnLocalizationChanged;
     }
@@ -93,6 +98,70 @@ public partial class SettingsView : UserControl
         var current = ThemeService.Instance.Current;
         var idx = Array.FindIndex(ThemeService.SupportedThemes, t => t.Value == current);
         ThemeCombo.SelectedIndex = idx >= 0 ? idx : 0;
+    }
+
+    // ===================== 发送限速 =====================
+
+    private void InitializeRateLimitBox()
+    {
+        if (RateLimitBox is null) return;
+        var current = GetCurrentRateLimit();
+        RateLimitBox.Text = current == 0 ? string.Empty : current.ToString();
+    }
+
+    private void OnRateLimitKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            ApplyRateLimit();
+            e.Handled = true;
+        }
+    }
+
+    private void OnRateLimitChanged(object? sender, RoutedEventArgs e)
+        => ApplyRateLimit();
+
+    /// <summary>解析输入框并应用发送限速（字节/秒）。0 或空 = 不限速。</summary>
+    private void ApplyRateLimit()
+    {
+        if (RateLimitBox is null) return;
+        var text = RateLimitBox.Text?.Trim() ?? string.Empty;
+
+        if (text.Length == 0 || long.TryParse(text, out var bytes) && bytes < 0)
+        {
+            SetRateLimit(0);
+            RateLimitBox.Text = string.Empty;
+            return;
+        }
+
+        if (long.TryParse(text, out var value))
+        {
+            SetRateLimit(Math.Max(0, value));
+        }
+        // 非数字输入：忽略，恢复为当前生效值
+        else
+        {
+            var current = GetCurrentRateLimit();
+            RateLimitBox.Text = current == 0 ? string.Empty : current.ToString();
+        }
+    }
+
+    private long GetCurrentRateLimit()
+    {
+        try { return ServiceLocator.GetService<ITransferEngine>()?.MaxSendBytesPerSecond ?? 0; }
+        catch { return 0; }
+    }
+
+    private void SetRateLimit(long bytesPerSecond)
+    {
+        try
+        {
+            var engine = ServiceLocator.GetService<ITransferEngine>();
+            if (engine is not null) engine.MaxSendBytesPerSecond = bytesPerSecond;
+
+            ServiceLocator.GetService<ISettingsStore>()?.WriteRaw(RateLimitKey, bytesPerSecond.ToString());
+        }
+        catch { /* 设置失败不影响运行 */ }
     }
 
     // ===================== 导航 =====================

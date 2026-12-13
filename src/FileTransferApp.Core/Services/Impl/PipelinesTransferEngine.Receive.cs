@@ -85,12 +85,25 @@ public sealed partial class PipelinesTransferEngine
         return new PrepareResponse { Accepted = true, ReceivedChunks = Array.Empty<int>() };
     }
 
-    public async Task<bool> WriteChunkAsync(string fileId, int chunkIndex, int totalChunks, ReadOnlyMemory<byte> data)
+    public async Task<bool> WriteChunkAsync(string fileId, int chunkIndex, int totalChunks, ReadOnlyMemory<byte> data, string? expectedChunkHash = null)
     {
         if (!_tasks.TryGetValue(fileId, out var task)) return false;
         if (task.State == TransferState.Paused || task.State == TransferState.Cancelled) return false;
 
         if (!_receiveStreams.TryGetValue(fileId, out var stream)) return false;
+
+        // 分片完整性校验（v1 明文路径）：发送端携带 X-Chunk-Hash 时，写盘前校验数据哈希，
+        // 不匹配则拒绝该片（不落盘、不登记进度），由服务层回 400 让发送端感知坏片。
+        // v2 加密路径由 AES-GCM 保证完整性，发送端不再携带该头（此时 expectedChunkHash 为 null，跳过）。
+        if (!string.IsNullOrEmpty(expectedChunkHash) && data.Length > 0)
+        {
+            var actual = ComputeChunkHash(data.Span);
+            if (!string.Equals(actual, expectedChunkHash, StringComparison.OrdinalIgnoreCase))
+            {
+                FtaTrace.Warn("FTA.RECV", $"chunk hash mismatch fileId={fileId} idx={chunkIndex} expected={expectedChunkHash} actual={actual}");
+                throw new InvalidDataException($"分片哈希不匹配 (chunk {chunkIndex})");
+            }
+        }
 
         // 首个切片到达 → 进入传输状态
         if (task.State == TransferState.WaitingApproval)

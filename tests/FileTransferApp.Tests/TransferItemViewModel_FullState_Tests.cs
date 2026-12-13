@@ -205,6 +205,7 @@ public class TransferItemViewModel_StateFlags_Tests
         public Task RetryAsync(string fileId) => Task.CompletedTask;
         public Task RemoveTaskAsync(string fileId) => Task.CompletedTask;
         public Task StartSendAsync(string fileId, CancellationToken ct = default) => throw new System.NotSupportedException();
-        public Task<bool> WriteChunkAsync(string fileId, int chunkIndex, int totalChunks, ReadOnlyMemory<byte> data) => throw new System.NotSupportedException();
+        public Task<bool> WriteChunkAsync(string fileId, int chunkIndex, int totalChunks, ReadOnlyMemory<byte> data, string? expectedChunkHash = null) => throw new System.NotSupportedException();
+        public long MaxSendBytesPerSecond { get; set; }
     }
 }

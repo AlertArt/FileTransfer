@@ -48,6 +48,11 @@
                                                        FontSize="13"
                                                        TextTrimming="CharacterEllipsis" />
                                             <TextBlock Text="{Binding Meta}" Classes="Muted" />
+                                            <!-- 公钥指纹：供人工核验配对身份（旧记录无公钥时显示不可用） -->
+                                            <TextBlock Text="{Binding FingerprintText}"
+                                                       FontSize="11"
+                                                       FontFamily="Consolas,Menlo,monospace"
+                                                       Opacity="0.75" />
                                         </StackPanel>
                                         <Button Grid.Column="1"
                                                 Content="{svc:Localize Key=Pair.Unpair}"

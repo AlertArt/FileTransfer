@@ -227,6 +227,42 @@ public class TransferHttpServerTests
         Assert.Contains("任务不存在", err!.Error);
     }
 
+    [Fact]
+    public async Task HandleChunk_HashMismatch_Returns_400()
+    {
+        var server = NewServer(out var engine);
+        engine.ThrowInvalidData = true;
+        engine.Tasks["abc"] = new TransferTaskInfo { FileId = "abc", TotalBytes = 1024, ChunkSize = 1024 };
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [ProtocolConstants.HeaderFileId] = "abc",
+            [ProtocolConstants.HeaderChunkIndex] = "0",
+            [ProtocolConstants.HeaderChunkHash] = "deadbeef",
+        };
+        var req = new TransferHttpServer.HttpRequest("POST", ProtocolConstants.PathChunk, headers, Array.Empty<byte>());
+        var (status, json) = await server.HandleChunkAsync(req);
+        Assert.Equal(400, status);
+        var err = ParseError(json);
+        Assert.NotNull(err);
+        Assert.Contains("哈希不匹配", err!.Error);
+    }
+
+    [Fact]
+    public async Task HandleChunk_ValidHash_Returns_200()
+    {
+        var server = NewServer(out var engine);
+        engine.Tasks["abc"] = new TransferTaskInfo { FileId = "abc", TotalBytes = 1024, ChunkSize = 1024 };
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [ProtocolConstants.HeaderFileId] = "abc",
+            [ProtocolConstants.HeaderChunkIndex] = "0",
+            [ProtocolConstants.HeaderChunkHash] = "validhash",
+        };
+        var req = new TransferHttpServer.HttpRequest("POST", ProtocolConstants.PathChunk, headers, Array.Empty<byte>());
+        var (status, _) = await server.HandleChunkAsync(req);
+        Assert.Equal(200, status);
+    }
+
     // ====== HandleControlAsync 错误路径 ======
 
     [Fact]
@@ -468,6 +504,7 @@ public class TransferHttpServerTests
     {
         public bool ApprovalThrows { get; set; }
         public bool ChunkWriteReturns { get; set; } = true;
+        public bool ThrowInvalidData { get; set; }
         public readonly Dictionary<string, TransferTaskInfo> Tasks = new();
         public readonly List<(string FileId, TransferAction Action)> ControlCalls = new();
 
@@ -523,10 +560,13 @@ public class TransferHttpServerTests
             return Task.FromResult(new PrepareResponse { Accepted = true, ReceivedChunks = Array.Empty<int>() });
         }
 
-        public Task<bool> WriteChunkAsync(string fileId, int chunkIndex, int totalChunks, ReadOnlyMemory<byte> data)
-            => Task.FromResult(ChunkWriteReturns);
+        public Task<bool> WriteChunkAsync(string fileId, int chunkIndex, int totalChunks, ReadOnlyMemory<byte> data, string? expectedChunkHash = null)
+            => ThrowInvalidData
+                ? throw new InvalidDataException($"分片哈希不匹配 (chunk {chunkIndex})")
+                : Task.FromResult(ChunkWriteReturns);
 
         public IReadOnlyList<TransferTaskInfo> GetTasks() => Tasks.Values.ToList();
         public TransferTaskInfo? GetTask(string fileId) => Tasks.TryGetValue(fileId, out var t) ? t : null;
+        public long MaxSendBytesPerSecond { get; set; }
     }
 }

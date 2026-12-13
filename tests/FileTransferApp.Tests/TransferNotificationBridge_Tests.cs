@@ -131,6 +131,7 @@ public class TransferNotificationBridge_Tests
         public Task RetryAsync(string fileId) => Task.CompletedTask;
         public Task RemoveTaskAsync(string fileId) => Task.CompletedTask;
         public Task StartSendAsync(string fileId, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task<bool> WriteChunkAsync(string fileId, int chunkIndex, int totalChunks, ReadOnlyMemory<byte> data) => throw new NotSupportedException();
+        public Task<bool> WriteChunkAsync(string fileId, int chunkIndex, int totalChunks, ReadOnlyMemory<byte> data, string? expectedChunkHash = null) => throw new NotSupportedException();
+        public long MaxSendBytesPerSecond { get; set; }
     }
 }

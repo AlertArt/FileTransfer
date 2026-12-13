@@ -95,6 +95,19 @@ public static class ServiceConfiguration
         var provider = services.BuildServiceProvider();
         ServiceLocator.Services = provider;
 
+        // 恢复持久化的发送限速（字节/秒；0=不限速）。设置页写入 ISettingsStore，这里启动时应用回引擎。
+        try
+        {
+            var store = provider.GetService<ISettingsStore>();
+            var raw = store?.ReadRaw("send-rate-limit");
+            if (!string.IsNullOrEmpty(raw) && long.TryParse(raw.Trim(), out var limit) && limit > 0)
+            {
+                var engine = provider.GetService<ITransferEngine>();
+                if (engine is not null) engine.MaxSendBytesPerSecond = limit;
+            }
+        }
+        catch { /* 恢复失败不影响启动 */ }
+
         // 预激活跨平台单例：构造即注册到消息总线（传输通知桥），保证各平台一致
         try { provider.GetService<TransferNotificationBridge>(); }
         catch { /* 激活失败不影响启动 */ }

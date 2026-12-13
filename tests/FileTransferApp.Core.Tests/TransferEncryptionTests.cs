@@ -173,8 +173,9 @@ public class TransferEncryptionTests
         public Task ResumeAsync(string fileId) => Task.CompletedTask;
         public Task StartSendAsync(string fileId, CancellationToken ct = default) => Task.CompletedTask;
         public Task<PrepareResponse> RegisterReceiveTaskAsync(PrepareRequest prepare, DeviceNode peer) => Task.FromResult(new PrepareResponse { Accepted = true });
-        public Task<bool> WriteChunkAsync(string fileId, int chunkIndex, int totalChunks, ReadOnlyMemory<byte> data) => Task.FromResult(true);
+        public Task<bool> WriteChunkAsync(string fileId, int chunkIndex, int totalChunks, ReadOnlyMemory<byte> data, string? expectedChunkHash = null) => Task.FromResult(true);
         public IReadOnlyList<TransferTaskInfo> GetTasks() => Array.Empty<TransferTaskInfo>();
         public TransferTaskInfo? GetTask(string fileId) => null;
+        public long MaxSendBytesPerSecond { get; set; }
     }
 }
