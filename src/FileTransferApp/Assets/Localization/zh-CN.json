@@ -12,7 +12,7 @@
   "Folder.TooMany": "文件夹内文件超过 {0} 个，请分批发送",
   "Folder.ScanFailed": "读取文件夹失败：{0}",
   "Folder.Queued": "已加入 {0} 个文件（共 {1:0.0} MB），正在逐个发送",
-  "ManualIpPlaceholder": "目标 IP（如 192.168.1.17）",
+  "ManualIpPlaceholder": "目标 IP（如 192.0.2.10）",
   "Connect": "直连",
   "PortHint": "端口: {0}，UDP 自动广播发现同一网段设备",
   "TransferTasks": "传输任务",

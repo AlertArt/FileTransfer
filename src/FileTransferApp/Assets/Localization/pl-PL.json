@@ -12,7 +12,7 @@
   "Folder.TooMany": "Folder zawiera więcej niż {0} plików, podziel go na partie",
   "Folder.ScanFailed": "Nie udało się odczytać folderu: {0}",
   "Folder.Queued": "Dodano {0} plików ({1:0.0} MB), wysyłanie po kolei",
-  "ManualIpPlaceholder": "Docelowy IP (np. 192.168.1.17)",
+  "ManualIpPlaceholder": "Docelowy IP (np. 192.0.2.10)",
   "Connect": "Połącz",
   "PortHint": "Port: {0}, UDP automatycznie wykrywa urządzenia w tej samej podsieci",
   "TransferTasks": "Zadania transferu",
