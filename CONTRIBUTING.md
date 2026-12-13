@@ -77,7 +77,11 @@ git push origin v1.2.0
 Release job 会自动上传：
 
 - `com.CompanyName.FileTransferApp-Signed.apk`（fat APK）
-- `FileTransferApp-vX.Y.Z-win-x64.zip`
+- `FileTransferApp-vX.Y.Z-win-x64.zip`（内含单个 `FileTransferApp.Desktop.exe`，单文件发布、免安装 .NET）
+
+> Windows 产物为**单文件发布**（`PublishSingleFile=true`），zip 里只有一个 exe（约 148 MB，
+> 已含 .NET 运行时与 SkiaSharp 原生库）。若要在本机复现，见 `ci.yml` 的 `windows` job 的
+> publish 参数，不要用默认的目录发布（会产出一堆 dll，且自启命令写的是目录内 exe、移动即失效）。
 
 ### 发布说明
 

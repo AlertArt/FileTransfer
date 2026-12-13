@@ -295,6 +295,7 @@ Created → Preparing → WaitingApproval → Transferring ⇄ Paused
 - **通知**：`WindowsNotificationService` 发 Toast；`TransferNotificationBridge` 统一节流 900 ms。
 - **托盘常驻与关闭行为**（v1.2.1+）：桌面端 `MainWindow` 创建 `TrayIcon`（`appicon_16.png`），双击还原窗口，右键菜单「打开主窗口 / 退出」。**进程关闭模式改为 `OnExplicitShutdown`**——否则窗口隐藏/关闭会触发 `OnLastWindowClose` 直接结束进程，收托盘失效（这是本功能最关键的一处）。窗口"−"或任务栏最小化 → 隐藏收托盘；点"×"按持久化的关闭行为策略执行：`close-behavior`（`ask` 默认 / `tray` 隐藏到托盘 / `quit` 直接退出），首次（`ask`）弹出居中菜单让用户选择并可选「记住我的选择」。策略在设置页「启动」区块可改（每次询问 / 隐藏到托盘 / 直接退出）。
 - **开机自启**：`IAutoStartService`（Core 接口）+ `WindowsAutoStartService`（Desktop，写 `HKCU\...\Run`，值名 `FileTransferApp`，命令行带 `--autostart` 参数）。设置页「开机自启」开关默认关闭；「自启后静默进托盘」开关（`auto-start-silent`）开启时，`--autostart` 拉起后 `MainWindow` 不显示主窗口直接收托盘。非 Windows 平台由 `NullAutoStartService` 兜底（不支持）。
+- **单文件发布**（v1.2.1+）：win-x64 用 `PublishSingleFile=true` 产出单 exe（约 148 MB，含 .NET 运行时与 SkiaSharp 原生库），自启命令写的是单文件 exe 全路径，用户移动文件后自启仍有效。**关键：Desktop 的 `Assets/**` 必须声明为 `AvaloniaResource`（不是 `Content`）**——否则托盘图标 `avares://FileTransferApp.Desktop/Assets/appicon_16.png` 加载失败、托盘静默无图标（这是单文件化时顺带修掉的既有 bug）。CI 打包时仅 `Compress-Archive` 单个 exe，第三方原生库的 `.pdb` 不进 zip。
 - **拖拽**：`MainView` 处理 `DragDrop.DropEvent`；**判定必须用 `f.Path.IsFolder` / `IsFile`，不能用 `Uri.IsFile`**（后者表示"是否 file:// 协议"，对目录同样为 true —— 这是 v1.2.0 修掉的真 bug）。
 - **日志**：`RollingFileTraceListener` 落 `%LOCALAPPDATA%/FileTransferApp/fta.trace.log`，按大小滚动。
 

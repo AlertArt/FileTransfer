@@ -22,10 +22,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- 将图标复制到发布目录，方便用户直接取 PNG/ICO。 -->
-    <Content Include="Assets\**">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
+    <!-- 图标作为 AvaloniaResource 嵌入（avares:// 可加载），供托盘 TrayIcon / 窗口等使用；
+         单文件发布下也随 exe 打包，无需额外复制 Assets 目录。 -->
+    <AvaloniaResource Include="Assets\**" />
   </ItemGroup>
 
   <ItemGroup>

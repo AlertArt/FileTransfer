@@ -105,7 +105,10 @@ public partial class MainWindow : Window
             if (AssetLoader.Exists(uri))
                 return new WindowIcon(new Bitmap(AssetLoader.Open(uri)));
         }
-        catch { /* 回退到 ico */ }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"FTA.TRAY: 加载 appicon_16.png 失败: {ex.Message}");
+        }
 
         try
         {
@@ -113,8 +116,12 @@ public partial class MainWindow : Window
             if (AssetLoader.Exists(icoUri))
                 return new WindowIcon(new Bitmap(AssetLoader.Open(icoUri)));
         }
-        catch { /* 忽略 */ }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"FTA.TRAY: 加载 appicon.ico 失败: {ex.Message}");
+        }
 
+        System.Diagnostics.Trace.WriteLine("FTA.TRAY: 托盘图标资源未找到（appicon_16.png/appicon.ico），使用空图标。");
         return null;
     }
 
