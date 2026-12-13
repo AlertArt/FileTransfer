@@ -21,6 +21,8 @@ sealed class Program
     {
         AttachFileTraceListener();
         ConfigureServices();
+        // 检测开机自启拉起（WindowsAutoStartService 注册命令行时带 --autostart）
+        App.IsAutoStartLaunch = args.Contains(AutoStartConstants.AutoStartArg);
         // 后台异步注册防火墙规则，不阻塞 UI 启动；非管理员权限时静默失败
         if (OperatingSystem.IsWindows())
             _ = Task.Run(WindowsFirewallRegistrar.EnsureInboundRule);
@@ -63,6 +65,10 @@ sealed class Program
             var storage = new DesktopStorageService();
             storage.CleanupStaleTempFiles(); // 启动清理上次会话残留的 .tmp
             services.AddSingleton<IStorageService>(storage);
+            // Windows：开机自启（写 HKCU\Run）；其它桌面平台（mac/Linux）：不支持（Null）
+#if WINDOWS
+            services.AddSingleton<IAutoStartService, WindowsAutoStartService>();
+#endif
             // Windows：系统 Toast 通知（传输进度/完成/失败）；其它桌面平台（mac/Linux）：无保活（Null）
 #if WINDOWS
             services.AddSingleton<IPlatformKeepAliveService, WindowsNotificationService>();

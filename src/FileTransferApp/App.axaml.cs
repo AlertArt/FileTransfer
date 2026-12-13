@@ -17,6 +17,10 @@ public partial class App : Application
     /// 供弹窗类服务跨平台反查 TopLevel 窗口，无需平台专属引用。</summary>
     internal static Avalonia.Visual? CurrentRootView { get; private set; }
 
+    /// <summary>本次进程是否由「开机自启」拉起（命令行带 --autostart）。
+    /// 由 Program.Main 解析后设置；MainWindow 据此在静默开关开启时直接收托盘。</summary>
+    internal static bool IsAutoStartLaunch { get; set; }
+
     public override void Initialize()
     {
         // 中文回退字体：Android 端（及桌面端）缺少 CJK 字形时回退到内嵌的 Noto Sans CJK SC，

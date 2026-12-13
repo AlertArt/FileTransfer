@@ -37,6 +37,7 @@ public partial class SettingsView : UserControl
         InitializeLanguageCombo();
         InitializeThemeCombo();
         InitializeRateLimitBox();
+        InitializeStartupSection();
         // 监听语言切换：实时刷新主题下拉项文案（跟随系统/浅色/深色随语言变化）
         LocalizationService.Instance.PropertyChanged += OnLocalizationChanged;
     }
@@ -162,6 +163,76 @@ public partial class SettingsView : UserControl
             ServiceLocator.GetService<ISettingsStore>()?.WriteRaw(RateLimitKey, bytesPerSecond.ToString());
         }
         catch { /* 设置失败不影响运行 */ }
+    }
+
+    // ===================== 启动（仅 Windows） =====================
+
+    /// <summary>启动区块：开机自启 / 自启静默 / 关闭按钮行为。仅 Windows 显示。</summary>
+    private void InitializeStartupSection()
+    {
+        if (StartupSection is null) return;
+
+        var autoStart = GetAutoStartService();
+        // 非 Windows 平台：整个启动区块隐藏
+        if (autoStart is null || !autoStart.IsSupported)
+        {
+            StartupSection.IsVisible = false;
+            return;
+        }
+
+        StartupSection.IsVisible = true;
+
+        // 开机自启开关回显
+        if (AutoStartSwitch is not null)
+            AutoStartSwitch.IsChecked = autoStart.IsEnabled;
+
+        // 自启静默开关回显（读 ISettingsStore，key=auto-start-silent）
+        if (AutoStartSilentSwitch is not null)
+            AutoStartSilentSwitch.IsChecked = StartupSettings.ReadAutoStartSilent(GetSettingsStore());
+
+        // 关闭行为下拉：三项「每次询问 / 隐藏到托盘 / 直接退出」
+        if (CloseBehaviorCombo is not null)
+        {
+            CloseBehaviorCombo.ItemsSource = new[]
+            {
+                LocalizationService.Instance.GetString("CloseBehaviorAsk"),
+                LocalizationService.Instance.GetString("CloseBehaviorTray"),
+                LocalizationService.Instance.GetString("CloseBehaviorQuit"),
+            };
+            CloseBehaviorCombo.SelectedIndex = (int)CloseBehaviorStore.ReadPersistedBehavior(GetSettingsStore());
+        }
+    }
+
+    private void OnAutoStartChanged(object? sender, RoutedEventArgs e)
+    {
+        var autoStart = GetAutoStartService();
+        if (autoStart is null || AutoStartSwitch is null) return;
+        try { autoStart.SetEnabled(AutoStartSwitch.IsChecked == true); }
+        catch { /* 设置失败不影响运行 */ }
+    }
+
+    private void OnAutoStartSilentChanged(object? sender, RoutedEventArgs e)
+    {
+        if (AutoStartSilentSwitch is null) return;
+        StartupSettings.WriteAutoStartSilent(GetSettingsStore(), AutoStartSilentSwitch.IsChecked == true);
+    }
+
+    private void OnCloseBehaviorChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (CloseBehaviorCombo is null || CloseBehaviorCombo.SelectedIndex < 0) return;
+        CloseBehaviorStore.WriteBehavior(GetSettingsStore(), (CloseBehavior)CloseBehaviorCombo.SelectedIndex);
+    }
+
+    private static IAutoStartService? GetAutoStartService()
+    {
+        try { return ServiceLocator.GetService<IAutoStartService>(); }
+        catch { return null; }
+    }
+
+    private static ISettingsStore? GetSettingsStore()
+    {
+        try { return ServiceLocator.GetService<ISettingsStore>(); }
+        catch { return null; }
     }
 
     // ===================== 导航 =====================

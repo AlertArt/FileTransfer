@@ -69,6 +69,69 @@
                     </Border>
                 </StackPanel>
 
+                <!-- ===== 启动（仅 Windows） ===== -->
+                <StackPanel x:Name="StartupSection">
+                    <TextBlock Text="{svc:Localize Key=StartupSection}"
+                               Classes="Muted"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Margin="4,0,0,8" />
+
+                    <Border Classes="Card" Padding="14,8">
+                        <StackPanel Spacing="16">
+                            <!-- 开机自启 -->
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="{svc:Localize Key=AutoStart}"
+                                               FontSize="14" />
+                                    <TextBlock Text="{svc:Localize Key=AutoStartHint}"
+                                               Classes="Muted"
+                                               FontSize="11"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="AutoStartSwitch"
+                                              Grid.Column="1"
+                                              VerticalAlignment="Center"
+                                              IsCheckedChanged="OnAutoStartChanged" />
+                            </Grid>
+
+                            <!-- 自启后静默进托盘 -->
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="{svc:Localize Key=AutoStartSilent}"
+                                               FontSize="14" />
+                                    <TextBlock Text="{svc:Localize Key=AutoStartSilentHint}"
+                                               Classes="Muted"
+                                               FontSize="11"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="AutoStartSilentSwitch"
+                                              Grid.Column="1"
+                                              VerticalAlignment="Center"
+                                              IsCheckedChanged="OnAutoStartSilentChanged" />
+                            </Grid>
+
+                            <!-- 关闭按钮行为 -->
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="{svc:Localize Key=CloseBehavior}"
+                                               FontSize="14" />
+                                    <TextBlock Text="{svc:Localize Key=CloseBehaviorHint}"
+                                               Classes="Muted"
+                                               FontSize="11"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ComboBox x:Name="CloseBehaviorCombo"
+                                          Grid.Column="1"
+                                          HorizontalAlignment="Right"
+                                          MinWidth="140"
+                                          Width="180"
+                                          SelectionChanged="OnCloseBehaviorChanged" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
                 <!-- ===== 传输 ===== -->
                 <StackPanel>
                     <TextBlock Text="{svc:Localize Key=TransferSection}"

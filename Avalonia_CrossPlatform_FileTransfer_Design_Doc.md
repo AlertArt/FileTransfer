@@ -293,6 +293,8 @@ Created → Preparing → WaitingApproval → Transferring ⇄ Paused
 ### Windows
 - **防火墙**：`WindowsFirewallRegistrar` 首次运行注册两条入站规则——`FileTransferApp-TCP`（TCP 53318 传输面）与 `FileTransferApp-UDP`（UDP 53317 发现面），并清理旧版单一规则 `FileTransferApp`。非管理员权限下 `netsh` 静默失败并写 Trace，不影响启动。
 - **通知**：`WindowsNotificationService` 发 Toast；`TransferNotificationBridge` 统一节流 900 ms。
+- **托盘常驻与关闭行为**（v1.2.1+）：桌面端 `MainWindow` 创建 `TrayIcon`（`appicon_16.png`），双击还原窗口，右键菜单「打开主窗口 / 退出」。**进程关闭模式改为 `OnExplicitShutdown`**——否则窗口隐藏/关闭会触发 `OnLastWindowClose` 直接结束进程，收托盘失效（这是本功能最关键的一处）。窗口"−"或任务栏最小化 → 隐藏收托盘；点"×"按持久化的关闭行为策略执行：`close-behavior`（`ask` 默认 / `tray` 隐藏到托盘 / `quit` 直接退出），首次（`ask`）弹出居中菜单让用户选择并可选「记住我的选择」。策略在设置页「启动」区块可改（每次询问 / 隐藏到托盘 / 直接退出）。
+- **开机自启**：`IAutoStartService`（Core 接口）+ `WindowsAutoStartService`（Desktop，写 `HKCU\...\Run`，值名 `FileTransferApp`，命令行带 `--autostart` 参数）。设置页「开机自启」开关默认关闭；「自启后静默进托盘」开关（`auto-start-silent`）开启时，`--autostart` 拉起后 `MainWindow` 不显示主窗口直接收托盘。非 Windows 平台由 `NullAutoStartService` 兜底（不支持）。
 - **拖拽**：`MainView` 处理 `DragDrop.DropEvent`；**判定必须用 `f.Path.IsFolder` / `IsFile`，不能用 `Uri.IsFile`**（后者表示"是否 file:// 协议"，对目录同样为 true —— 这是 v1.2.0 修掉的真 bug）。
 - **日志**：`RollingFileTraceListener` 落 `%LOCALAPPDATA%/FileTransferApp/fta.trace.log`，按大小滚动。
 
@@ -384,7 +386,7 @@ TransferThumbnailUpdatedMessage(string FileId, string ThumbnailBase64, string? M
 
 ## 十、后续路线与缺口
 
-> v1.2.1 已落地：限速设置 UI、Windows 防火墙 UDP 规则、配对页公钥指纹展示、明文分片哈希校验（仅拒绝）。
+> v1.2.1 已落地：限速设置 UI、Windows 防火墙 UDP 规则、配对页公钥指纹展示、明文分片哈希校验（仅拒绝）、Windows 托盘常驻与开机自启（含自启静默进托盘、关闭行为可选「每次询问/隐藏到托盘/直接退出」）。
 > 下列为剩余缺口。
 
 **功能缺口**

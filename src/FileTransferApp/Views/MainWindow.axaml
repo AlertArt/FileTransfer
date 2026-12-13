@@ -10,5 +10,66 @@
         Title="{svc:Localize Key=AppTitle}"
         Width="960" Height="640" MinWidth="640" MinHeight="480"
         WindowStartupLocation="CenterScreen">
-    <views:MainView />
+
+    <Window.Styles>
+        <!-- 关闭行为菜单选项按钮：通栏、左对齐、悬停高亮 -->
+        <Style Selector="Button.ClosePromptOption">
+            <Setter Property="MinHeight" Value="44" />
+            <Setter Property="Padding" Value="14,10" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Background" Value="{DynamicResource Brush.SurfaceAlt}" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="Button.ClosePromptOption:pointerover">
+            <Setter Property="Background" Value="{DynamicResource Brush.Surface}" />
+        </Style>
+    </Window.Styles>
+
+    <Panel>
+        <views:MainView />
+
+        <!-- 首次关闭行为选择菜单：半透明遮罩 + 居中卡片 -->
+        <Border x:Name="ClosePromptOverlay"
+                IsVisible="False"
+                Background="#80000000"
+                ZIndex="100">
+            <Panel>
+                <!-- 点击遮罩空白处取消 -->
+                <Border Background="Transparent"
+                        PointerPressed="OnClosePromptBackdropPressed" />
+
+                <Border Classes="Card"
+                        VerticalAlignment="Center"
+                        HorizontalAlignment="Center"
+                        MinWidth="320"
+                        MaxWidth="400"
+                        Padding="24"
+                        CornerRadius="12">
+                    <StackPanel Spacing="16">
+                        <TextBlock Text="{svc:Localize Key=ClosePromptTitle}"
+                                   FontSize="16"
+                                   FontWeight="SemiBold" />
+
+                        <Button Classes="ClosePromptOption"
+                                Click="OnClosePromptTray">
+                            <TextBlock Text="{svc:Localize Key=ClosePromptTray}"
+                                       TextWrapping="Wrap" />
+                        </Button>
+
+                        <Button Classes="ClosePromptOption"
+                                Click="OnClosePromptQuit">
+                            <TextBlock Text="{svc:Localize Key=ClosePromptQuit}"
+                                       TextWrapping="Wrap" />
+                        </Button>
+
+                        <CheckBox x:Name="ClosePromptRemember"
+                                  Content="{svc:Localize Key=ClosePromptRemember}"
+                                  FontSize="13" />
+                    </StackPanel>
+                </Border>
+            </Panel>
+        </Border>
+    </Panel>
 </Window>

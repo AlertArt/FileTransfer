@@ -16,9 +16,11 @@ dotnet build FileTransferApp.slnx -c Debug
 dotnet test  FileTransferApp.slnx -c Debug
 ```
 
-当前基线：**369 个测试用例**（Core 346 + UI 23），构建应保持 0 错误、0 新增警告。
+当前基线：**422 个测试用例**（Core 384 + UI 38），构建应保持 0 错误、0 新增警告。
 
 > 踩坑记录：Android 构建若报 `APT2098 ... .xml.flat: failed to open file`，是 `obj/.../flat` 里的 aapt2 增量缓存损坏，删掉该目录重编即可，不是资源本身的问题。
+>
+> 踩坑记录：桌面托盘功能要求「收托盘后台常驻」，**必须把 `IClassicDesktopStyleApplicationLifetime.ShutdownMode` 改成 `OnExplicitShutdown`**。默认 `OnLastWindowClose` 会在窗口隐藏/关闭时直接结束进程，导致隐藏到托盘即退出，整个功能失效。
 
 ## 提交信息
 

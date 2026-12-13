@@ -480,3 +480,6 @@ build/android/merge_and_sign.py
 # 敏感信息扫描产物（报告 + 备份，禁止提交）
 .scrub-out/
 .scrub-backup/
+
+# WorkBuddy 项目本地数据（记忆 / 会话记录），不进入版本库
+.workbuddy/
