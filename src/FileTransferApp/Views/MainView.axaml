@@ -41,12 +41,13 @@
 
         <!-- 竖屏手机(compact, 宽<600)：单列布局，压缩 padding、缩小缩略图 -->
         <Style Selector="Grid.compact > Border.TopBar">
-            <!-- 顶栏纵向内边距收紧：紫色区高度 = 状态栏(safe.Top) + 内容(≈44)，避免顶栏"过宽/过高"。
-                 安全区仍由 MainView.axaml.cs 以 Margin 垫给内容列，保证紫色铺到屏幕最顶。 -->
-            <Setter Property="Padding" Value="12,6,12,6" />
-            <!-- 最小高度仅作无刘海/无状态栏时的兜底；有安全区时实际高度由 safe.Top+内容决定，
-                 故此处取 48 与"状态栏+内容"观感一致，不再把顶栏撑高。 -->
-            <Setter Property="MinHeight" Value="48" />
+            <!-- 顶栏纵向内边距收紧：紫色区高度 = 状态栏(safe.Top) + 内容行(固定 44)。
+                 纵向 padding 收为 0，高度完全由 safe.Top(Padding.Top，见 MainView.axaml.cs)
+                 与内容行(Logo 32 + 上下 6)决定，避免 Padding/MinHeight 与 safe.Top 叠加把顶栏撑高。 -->
+            <Setter Property="Padding" Value="12,0,12,0" />
+            <!-- 内容行固定高度：Logo/按钮 44 统一，保证不同 DPI 下顶栏比例一致，
+                 不再用 MinHeight 兜底（那会与 safe.Top 叠加导致顶栏过高）。 -->
+            <Setter Property="MinHeight" Value="44" />
         </Style>
         <Style Selector="Grid.compact > Border.BottomBar">
             <Setter Property="Padding" Value="12,8" />
@@ -100,13 +101,14 @@
           Classes.compact="{Binding IsCompact}"
           Classes.short="{Binding IsShort}">
 
-        <!-- +++++ 顶栏：品牌感 + 主操作（紧凑单行：Android 竖向全屏下高度≈48dp） +++++ -->
-        <Border Classes="TopBar"
+        <!-- +++++ 顶栏：品牌感（紧凑单行：Android 竖向全屏下高度 = 状态栏 + 44dp 内容行） +++++ -->
+        <Border x:Name="TopBar"
+                Classes="TopBar"
                 Background="{DynamicResource Brush.BrandGradient}"
                 CornerRadius="0,0,14,14"
                 BoxShadow="0 3 10 0 #29FFFFFF">
             <Grid x:Name="TopBarContentColumn"
-                  ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" RowDefinitions="Auto">
+                  ColumnDefinitions="Auto,*" ColumnSpacing="10" RowDefinitions="Auto">
                 <!-- 品牌 Logo + 标题 -->
                 <Border Grid.RowSpan="1"
                         Background="#33FFFFFF"
@@ -125,24 +127,6 @@
                                FontSize="16"
                                Foreground="{DynamicResource Brush.TextOnBrand}" />
                 </StackPanel>
-                <!-- 主操作：选择文件（标准模式：完整文字按钮） -->
-                <Button Grid.Column="2" Grid.RowSpan="2"
-                        Classes="Primary"
-                        Content="{svc:Localize Key=SelectFileSend}"
-                        Command="{Binding SendFileCommand}"
-                        IsEnabled="{Binding Devices.SelectedDevice, Converter={x:Static ObjectConverters.IsNotNull}}"
-                        Padding="20,10"
-                        IsVisible="{Binding !IsCompact}" />
-                <!-- 主操作：选择文件（竖屏紧凑模式：图标按钮省横向空间） -->
-                <Button Grid.Column="2" Grid.RowSpan="2"
-                        Classes="Primary"
-                        Content="📁"
-                        FontSize="18"
-                        Command="{Binding SendFileCommand}"
-                        IsEnabled="{Binding Devices.SelectedDevice, Converter={x:Static ObjectConverters.IsNotNull}}"
-                        Padding="0"
-                        Width="44" Height="44"
-                        IsVisible="{Binding IsCompact}" />
             </Grid>
         </Border>
 
@@ -185,24 +169,13 @@
                             </Border>
                         </DockPanel>
 
-                        <!-- 主操作按钮（紧凑模式也能用） -->
+                        <!-- 统一发送入口：点击直接选择文件发送；文件夹通过拖拽窗口发送，
+                             业务层按路径类型自动判断文件/文件夹 -->
                         <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,10,0,0">
                             <Button Classes="Primary"
-                                    Content="{svc:Localize Key=SelectFileAndSend}"
-                                    Command="{Binding SendFileCommand}"
+                                    Content="{svc:Localize Key=SendAction}"
+                                    Command="{Binding SendCommand}"
                                     IsEnabled="{Binding Devices.SelectedDevice, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                            <!-- 文件夹发送：仅桌面端提供（移动端 SAF 目录树无法映射本地路径） -->
-                            <Button Content="{svc:Localize Key=SelectFolderSend}"
-                                    Command="{Binding SendFolderCommand}"
-                                    IsVisible="{Binding SupportsFolderPick}"
-                                    IsEnabled="{Binding Devices.SelectedDevice, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                    HorizontalAlignment="Stretch"
-                                    HorizontalContentAlignment="Center"
-                                    Padding="0,9"
-                                    Background="{DynamicResource Brush.SurfaceAlt}"
-                                    BorderBrush="{DynamicResource Brush.Border}"
-                                    BorderThickness="1"
-                                    CornerRadius="{DynamicResource Radius.Md}" />
                         </StackPanel>
 
                         <!-- 直连输入区 -->

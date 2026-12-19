@@ -146,5 +146,11 @@
   "Err.PeerRejectedReason": "对方拒绝：{0}",
   "Err.ChunkSendFailed": "切片 {0} 发送失败：{1}",
   "Err.ResumeFailed": "恢复失败：{0}",
-  "Err.Sha256Mismatch": "SHA256 校验失败"
+  "Err.Sha256Mismatch": "SHA256 校验失败",
+  "SendAction": "📤 发送",
+  "ReceiveDirectory": "默认存储位置",
+  "ReceiveDirectoryHint": "接收到的文件默认保存到此目录",
+  "ReceiveDirectoryPickerTitle": "选择默认存储位置",
+  "ReceiveDirectoryChoose": "选择文件夹",
+  "ReceiveDirectoryReset": "恢复默认"
 }

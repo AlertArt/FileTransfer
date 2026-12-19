@@ -22,6 +22,10 @@ public sealed class UdpDiscoveryService : IDiscoveryService, IDisposable
     private readonly IMessenger _messenger;
     private readonly object _lock = new();
     private readonly Dictionary<string, DeviceNode> _devices = new();
+    /// <summary>生命周期串行化：Android 启动时 ConnectivityManager 回调与 App 启动会并发调用
+    /// Start/Restart；不串行会出现"定时器在发心跳、接收循环已因旧 token 取消而失效"的半初始化状态
+    /// （表现为对端能看到本机、本机永远看不到对端）。</summary>
+    private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
 
     private UdpClient? _client;
     private CancellationTokenSource? _cts;
@@ -30,10 +34,14 @@ public sealed class UdpDiscoveryService : IDiscoveryService, IDisposable
     private Timer? _sweepTimer;
     private bool _disposed;
     private int _recvErrorStreak;
+    private int _heartbeatBusy;
     /// <summary>累计收到的 UDP 包数（诊断：为 0 说明根本没收到对方广播/多播）。</summary>
     private long _recvCount;
     /// <summary>接收循环 SocketException 次数（诊断：持续增长说明本端 socket 有问题）。</summary>
     private int _socketErrCount;
+    /// <summary>收到但 JSON 解析失败的包数（诊断：协议不匹配/半包）。</summary>
+    private int _parseErrCount;
+    private long _lastStatsLogMs;
 
     public DeviceNode Self { get; }
 
@@ -74,65 +82,146 @@ public sealed class UdpDiscoveryService : IDiscoveryService, IDisposable
     public event EventHandler<DeviceNode>? DeviceDiscovered;
     public event EventHandler<string>? DeviceLost;
 
-    public Task StartAsync(CancellationToken ct = default)
+    public async Task StartAsync(CancellationToken ct = default)
     {
-        if (_cts is not null) return Task.CompletedTask; // 幂等：已在运行则不重复绑定 53317
-        _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _client = new UdpClient(new IPEndPoint(IPAddress.Any, ProtocolConstants.DiscoveryPort));
-        _client.EnableBroadcast = true;
-        var joined = false;
+        await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            _client.JoinMulticastGroup(IPAddress.Parse(ProtocolConstants.MulticastGroup));
-            joined = true;
+            if (_cts is not null) return; // 幂等：已在运行则不重复绑定 53317
+            await StartCoreAsync(ct).ConfigureAwait(false);
         }
-        catch (Exception ex)
+        finally
         {
-            FtaTrace.Warn("FTA.DISC", $"join multicast {ProtocolConstants.MulticastGroup} FAILED: {ex.Message}");
+            _lifecycleGate.Release();
         }
-        FtaTrace.Info("FTA.DISC", $"discovery socket bound 0.0.0.0:{ProtocolConstants.DiscoveryPort}, multicast={(joined ? "ON" : "OFF")}, broadcast=ON");
+    }
 
-        _receiveTask = Task.Run(ReceiveLoopAsync, _cts.Token);
+    /// <summary>调用方必须已持有 <see cref="_lifecycleGate"/>。</summary>
+    private Task StartCoreAsync(CancellationToken ct)
+    {
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        UdpClient? client = null;
+        try
+        {
+            client = CreateDiscoveryClient();
+            var joined = TryJoinMulticast(client);
+            FtaTrace.Info("FTA.DISC", $"discovery socket bound 0.0.0.0:{ProtocolConstants.DiscoveryPort}, multicast={(joined ? "ON" : "OFF")}, broadcast=ON");
 
-        // 1s 调度 tick：按"是否有已知设备"自适应发送间隔（空闲降频省电）
-        _heartbeatTimer = new Timer(
-            _ => _ = HeartbeatTickAsync(),
-            null,
-            TimeSpan.Zero,
-            TimeSpan.FromMilliseconds(1000));
+            _recvErrorStreak = 0;
+            _recvCount = 0;
+            _socketErrCount = 0;
+            _parseErrCount = 0;
+            _lastStatsLogMs = 0;
 
-        _sweepTimer = new Timer(
-            _ => SweepOffline(),
-            null,
-            TimeSpan.FromSeconds(1),
-            TimeSpan.FromSeconds(1));
+            _cts = cts;
+            _client = client;
+            // 显式传入本会话的 socket 与 token：旧实现从字段读取，生命周期交叠时会拿到已被取消的 token。
+            _receiveTask = Task.Run(() => ReceiveLoopAsync(client, cts.Token), CancellationToken.None);
 
-        return Task.CompletedTask;
+            // 1s 调度 tick：按"是否有已知设备"自适应发送间隔（空闲降频省电）
+            _heartbeatTimer = new Timer(
+                _ => _ = HeartbeatTickAsync(),
+                null,
+                TimeSpan.Zero,
+                TimeSpan.FromMilliseconds(1000));
+
+            _sweepTimer = new Timer(
+                _ => SweepOffline(),
+                null,
+                TimeSpan.FromSeconds(1),
+                TimeSpan.FromSeconds(1));
+            return Task.CompletedTask;
+        }
+        catch
+        {
+            // 半初始化失败必须回滚：否则会留下占用 53317 端口的孤 socket / 半启动定时器
+            _cts = null;
+            _client = null;
+            try { client?.Dispose(); } catch { /* ignore */ }
+            try { cts.Dispose(); } catch { /* ignore */ }
+            throw;
+        }
     }
 
     /// <summary>网络切换后重建 socket 并重新加入多播组（供平台连接性回调调用）。</summary>
     public async Task RestartAsync()
     {
         FtaTrace.Info("FTA.DISC", "restarting discovery (network change)");
-        await StopAsync().ConfigureAwait(false);
-        await StartAsync().ConfigureAwait(false);
+        await _lifecycleGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await StopCoreAsync().ConfigureAwait(false);
+            await StartCoreAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
     }
 
     public async Task StopAsync()
     {
-        if (_cts is null) return;
-        _heartbeatTimer?.Dispose();
-        _sweepTimer?.Dispose();
-        _cts.Cancel();
-        try { _client?.Dispose(); }
-        catch { /* ignore */ }
-        if (_receiveTask is not null)
+        await _lifecycleGate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            try { await _receiveTask.WaitAsync(TimeSpan.FromSeconds(2)); }
+            await StopCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
+    /// <summary>调用方必须已持有 <see cref="_lifecycleGate"/>。</summary>
+    private async Task StopCoreAsync()
+    {
+        var cts = _cts;
+        if (cts is null) return;
+
+        var heartbeatTimer = _heartbeatTimer;
+        var sweepTimer = _sweepTimer;
+        var client = _client;
+        var receiveTask = _receiveTask;
+        // 先清空字段再释放资源：即使并发发送回调读取字段，也不会拿到即将释放的实例
+        _cts = null;
+        _client = null;
+        _receiveTask = null;
+        _heartbeatTimer = null;
+        _sweepTimer = null;
+
+        try { heartbeatTimer?.Dispose(); } catch { /* ignore */ }
+        try { sweepTimer?.Dispose(); } catch { /* ignore */ }
+        try { cts.Cancel(); } catch { /* ignore */ }
+        try { client?.Dispose(); } catch { /* ignore */ }
+        if (receiveTask is not null)
+        {
+            try { await receiveTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
             catch { /* ignore */ }
         }
-        _cts.Dispose();
-        _cts = null;
+        try { cts.Dispose(); } catch { /* ignore */ }
+    }
+
+    private static UdpClient CreateDiscoveryClient()
+    {
+        var client = new UdpClient(new IPEndPoint(IPAddress.Any, ProtocolConstants.DiscoveryPort))
+        {
+            EnableBroadcast = true
+        };
+        return client;
+    }
+
+    private static bool TryJoinMulticast(UdpClient client)
+    {
+        try
+        {
+            client.JoinMulticastGroup(IPAddress.Parse(ProtocolConstants.MulticastGroup));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            FtaTrace.Warn("FTA.DISC", $"join multicast {ProtocolConstants.MulticastGroup} FAILED: {ex.Message}");
+            return false;
+        }
     }
 
     public async Task<bool> ConnectDirectAsync(IPAddress address, int port, CancellationToken ct = default)
@@ -148,17 +237,27 @@ public sealed class UdpDiscoveryService : IDiscoveryService, IDisposable
         }
     }
 
-    private async Task ReceiveLoopAsync()
+    private async Task ReceiveLoopAsync(UdpClient initialClient, CancellationToken token)
     {
-        var token = _cts!.Token;
+        var client = initialClient;
         while (!token.IsCancellationRequested)
         {
-            var client = _client;
             if (client is null)
             {
-                // 重建失败（旧端口未释放等）：稍后重试，避免空转
-                try { await Task.Delay(500, token).ConfigureAwait(false); } catch (OperationCanceledException) { break; }
-                continue;
+                // 重建失败（旧端口未释放等）：稍后重试，避免空转，也避免永远停在 "client==null"
+                try
+                {
+                    client = CreateDiscoveryClient();
+                    var joined = TryJoinMulticast(client);
+                    _client = client;
+                    FtaTrace.Info("FTA.DISC", $"receive socket recreated, multicast={(joined ? "ON" : "OFF")}");
+                }
+                catch (Exception ex)
+                {
+                    FtaTrace.Warn("FTA.DISC", $"recreate receive socket failed: {ex.Message}");
+                    try { await Task.Delay(1000, token).ConfigureAwait(false); } catch (OperationCanceledException) { break; }
+                    continue;
+                }
             }
 
             UdpReceiveResult result;
@@ -171,20 +270,35 @@ public sealed class UdpDiscoveryService : IDiscoveryService, IDisposable
                     FtaTrace.Info("FTA.DISC", $"first UDP packet received from {result.RemoteEndPoint} ({result.Buffer.Length}B)");
             }
             catch (OperationCanceledException) { break; }
-            catch (ObjectDisposedException) { continue; } // socket 被重建：下一轮取新实例
+            catch (ObjectDisposedException)
+            {
+                // socket 被外部重建/停止：下一轮取新实例（null 则走重建分支；已停止则 while 退出）
+                client = _client;
+                continue;
+            }
             catch (SocketException ex)
             {
                 if (++_socketErrCount <= 3)
                     FtaTrace.Warn("FTA.DISC", $"receive SocketException #{_socketErrCount}: {ex.SocketErrorCode} {ex.Message}");
-                // 网络切换 / 底层 socket 失效：连续失败达阈值 → 重建并重新加入多播组
-                if (++_recvErrorStreak >= 5) { _recvErrorStreak = 0; FtaTrace.Warn("FTA.DISC", "rebinding discovery socket after repeated errors"); TryRebindClient(); }
+                // 网络切换 / 底层 socket 失效：连续失败达阈值 → 丢弃旧 socket，由循环顶部重建并重新加入多播组
+                if (++_recvErrorStreak >= 5)
+                {
+                    _recvErrorStreak = 0;
+                    FtaTrace.Warn("FTA.DISC", "rebinding discovery socket after repeated errors");
+                    DropReceiveClient(ref client);
+                }
                 try { await Task.Delay(200, token).ConfigureAwait(false); } catch (OperationCanceledException) { break; }
                 continue;
             }
             catch (Exception ex)
             {
                 FtaTrace.Verbose("FTA.DISC", $"receive unexpected {ex.GetType().Name}: {ex.Message}");
-                if (++_recvErrorStreak >= 5) { _recvErrorStreak = 0; TryRebindClient(); }
+                if (++_recvErrorStreak >= 5)
+                {
+                    _recvErrorStreak = 0;
+                    DropReceiveClient(ref client);
+                }
+                try { await Task.Delay(200, token).ConfigureAwait(false); } catch (OperationCanceledException) { break; }
                 continue;
             }
 
@@ -195,6 +309,7 @@ public sealed class UdpDiscoveryService : IDiscoveryService, IDisposable
             }
             catch
             {
+                Interlocked.Increment(ref _parseErrCount);
                 FtaTrace.Verbose("FTA.DISC", $"drop bad-JSON from {result.RemoteEndPoint}");
                 continue;
             }
@@ -243,29 +358,59 @@ public sealed class UdpDiscoveryService : IDiscoveryService, IDisposable
         }
     }
 
-    /// <summary>空闲（无已知设备）时的心跳间隔：降频以省电（有设备时用 3s 保活）。</summary>
-    private const int IdleHeartbeatIntervalMs = 10000;
     private long _lastHeartbeatTickMs;
 
-    /// <summary>自适应心跳调度：有已知设备 → 3s（保活/快速发现）；无设备 → 10s（省电）。</summary>
+    /// <summary>自适应心跳调度：有已知设备 → 3s（保活/快速发现）；无设备 → 5s（省电，且严格小于离线阈值，避免对端判丢抖动）。
+    /// 定时器回调可能重叠：用 _heartbeatBusy 防重入。</summary>
     private async Task HeartbeatTickAsync()
     {
-        int intervalMs;
-        lock (_lock) intervalMs = _devices.Count > 0 ? ProtocolConstants.HeartbeatIntervalMs : IdleHeartbeatIntervalMs;
+        if (Interlocked.Exchange(ref _heartbeatBusy, 1) == 1) return;
+        try
+        {
+            int intervalMs;
+            int peers;
+            lock (_lock)
+            {
+                peers = _devices.Count;
+                intervalMs = peers > 0 ? ProtocolConstants.HeartbeatIntervalMs : ProtocolConstants.IdleHeartbeatIntervalMs;
+            }
 
-        var now = Environment.TickCount64;
-        if (_lastHeartbeatTickMs != 0 && now - _lastHeartbeatTickMs < intervalMs) return;
-        _lastHeartbeatTickMs = now;
-        await BroadcastHeartbeatAsync().ConfigureAwait(false);
+            var now = Environment.TickCount64;
+            if (_lastHeartbeatTickMs == 0 || now - _lastHeartbeatTickMs >= intervalMs)
+            {
+                _lastHeartbeatTickMs = now;
+                await BroadcastHeartbeatAsync().ConfigureAwait(false);
+            }
+            MaybeLogStats(now, peers);
+        }
+        catch (Exception ex)
+        {
+            FtaTrace.Verbose("FTA.DISC", $"heartbeat tick error {ex.GetType().Name}: {ex.Message}");
+        }
+        finally
+        {
+            Volatile.Write(ref _heartbeatBusy, 0);
+        }
+    }
+
+    /// <summary>每 60s 输出一次发现统计（recv=0 可直接判断"本机只发不收"）。</summary>
+    private void MaybeLogStats(long now, int peers)
+    {
+        if (_lastStatsLogMs != 0 && now - _lastStatsLogMs < 60_000) return;
+        _lastStatsLogMs = now;
+        FtaTrace.Info("FTA.DISC", $"stats recv={_recvCount} peers={peers} parseErr={_parseErrCount} socketErr={_socketErrCount}");
     }
 
     private async Task BroadcastHeartbeatAsync()
     {
+        var client = _client;
+        if (client is null) return;
+
         var payload = JsonSerializer.Serialize(Self);
         var bytes = Encoding.UTF8.GetBytes(payload);
 
         // 1) 多播（支持的路由器/交换机环境下高效）
-        try { await _client!.SendAsync(bytes, bytes.Length, new IPEndPoint(IPAddress.Parse(ProtocolConstants.MulticastGroup), ProtocolConstants.DiscoveryPort)).ConfigureAwait(false); }
+        try { await client.SendAsync(bytes, bytes.Length, new IPEndPoint(IPAddress.Parse(ProtocolConstants.MulticastGroup), ProtocolConstants.DiscoveryPort)).ConfigureAwait(false); }
         catch { /* 多播失败忽略 */ }
 
         // 2) 广播：受限广播 + 各网卡子网定向广播。
@@ -274,7 +419,7 @@ public sealed class UdpDiscoveryService : IDiscoveryService, IDisposable
         //    这里对每块活动网卡广播其子网地址（如 192.168.1.255）兜底。
         foreach (var target in GetBroadcastTargets())
         {
-            try { await _client!.SendAsync(bytes, bytes.Length, new IPEndPoint(target, ProtocolConstants.DiscoveryPort)).ConfigureAwait(false); }
+            try { await client.SendAsync(bytes, bytes.Length, new IPEndPoint(target, ProtocolConstants.DiscoveryPort)).ConfigureAwait(false); }
             catch { /* 单个目标失败忽略 */ }
         }
 
@@ -288,7 +433,7 @@ public sealed class UdpDiscoveryService : IDiscoveryService, IDisposable
             if (dev.IpAddress is null) continue;
             try
             {
-                await _client!.SendAsync(bytes, bytes.Length,
+                await client.SendAsync(bytes, bytes.Length,
                     new IPEndPoint(dev.IpAddress, ProtocolConstants.DiscoveryPort)).ConfigureAwait(false);
             }
             catch { /* 单个对端失败忽略 */ }
@@ -337,33 +482,24 @@ public sealed class UdpDiscoveryService : IDiscoveryService, IDisposable
 
     private async Task SendHeartbeatToAsync(IPEndPoint target)
     {
-        if (_client is null) return;
+        var client = _client;
+        if (client is null) return;
         var json = JsonSerializer.Serialize(Self);
         var bytes = Encoding.UTF8.GetBytes(json);
-        await _client.SendAsync(bytes, bytes.Length, target).ConfigureAwait(false);
+        await client.SendAsync(bytes, bytes.Length, target).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// 重建接收客户端并重新加入多播组。用于网络切换（WiFi 变更/漫游/前后台）后底层 socket 失效、
-    /// 心跳再也收不到导致"设备永久离线"的场景。失败时把 _client 置空，由接收循环稍后重试。
+    /// 丢弃当前接收 socket（网络切换/底层失效后重建用）：若字段仍指向它则先置空，
+    /// 由接收循环顶部负责重新 bind + 加入多播组（失败会定时重试，不会永久卡死）。
     /// </summary>
-    private void TryRebindClient()
+    private void DropReceiveClient(ref UdpClient? client)
     {
-        try { _client?.Dispose(); } catch { /* ignore */ }
-        try
-        {
-            var c = new UdpClient(new IPEndPoint(IPAddress.Any, ProtocolConstants.DiscoveryPort))
-            {
-                EnableBroadcast = true
-            };
-            try { c.JoinMulticastGroup(IPAddress.Parse(ProtocolConstants.MulticastGroup)); }
-            catch { /* 多播受限环境降级：仍可用广播/手动直连 */ }
-            _client = c;
-        }
-        catch
-        {
-            _client = null; // 立即重建失败（端口未释放等）：接收循环会稍后重试
-        }
+        var old = client;
+        if (old is not null && ReferenceEquals(_client, old))
+            _client = null;
+        try { old?.Dispose(); } catch { /* ignore */ }
+        client = null;
     }
 
     private void SweepOffline()

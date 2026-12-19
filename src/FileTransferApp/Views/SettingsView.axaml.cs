@@ -3,6 +3,7 @@ using System.Linq;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using FileTransferApp.Core.Services;
 using FileTransferApp.Core.Services.Interfaces;
 using FileTransferApp.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -37,6 +38,7 @@ public partial class SettingsView : UserControl
         InitializeLanguageCombo();
         InitializeThemeCombo();
         InitializeRateLimitBox();
+        InitializeReceiveDirectorySection();
         InitializeStartupSection();
         // 监听语言切换：实时刷新主题下拉项文案（跟随系统/浅色/深色随语言变化）
         LocalizationService.Instance.PropertyChanged += OnLocalizationChanged;
@@ -163,6 +165,69 @@ public partial class SettingsView : UserControl
             ServiceLocator.GetService<ISettingsStore>()?.WriteRaw(RateLimitKey, bytesPerSecond.ToString());
         }
         catch { /* 设置失败不影响运行 */ }
+    }
+
+    // ===================== 默认存储位置（仅 Windows 桌面端） =====================
+
+    /// <summary>默认存储位置区块：仅 Windows 显示（Android/iOS 接收目录受系统沙箱/SAF 限制，固定不可选）。</summary>
+    private void InitializeReceiveDirectorySection()
+    {
+        if (ReceiveDirSection is null) return;
+        if (!OperatingSystem.IsWindows())
+        {
+            ReceiveDirSection.IsVisible = false;
+            return;
+        }
+        ReceiveDirSection.IsVisible = true;
+        RefreshReceiveDirectoryUi();
+    }
+
+    private void RefreshReceiveDirectoryUi()
+    {
+        if (ReceiveDirSection is null) return;
+        string path;
+        try
+        {
+            path = ServiceLocator.GetService<IStorageService>()?.GetDefaultReceiveDirectory() ?? string.Empty;
+        }
+        catch
+        {
+            path = string.Empty;
+        }
+        if (ReceiveDirText is not null) ReceiveDirText.Text = path;
+        if (ResetReceiveDirButton is not null)
+            ResetReceiveDirButton.IsEnabled = ReceiveDirectorySettings.ReadCustomDirectory(GetSettingsStore()) is not null;
+    }
+
+    private async void OnChooseReceiveDirClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = ServiceLocator.GetService<IFilePickerService>();
+            if (picker is null) return;
+            var title = LocalizationService.Instance.GetString("ReceiveDirectoryPickerTitle");
+            var folder = await picker.PickFolderAsync(title);
+            if (string.IsNullOrEmpty(folder)) return; // 用户取消
+            if (ReceiveDirectorySettings.TrySetCustomDirectory(GetSettingsStore(), folder))
+                RefreshReceiveDirectoryUi();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"FTA.UI: ChooseReceiveDir FAIL: {ex.Message}");
+        }
+    }
+
+    private void OnResetReceiveDirClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            ReceiveDirectorySettings.ClearCustomDirectory(GetSettingsStore());
+            RefreshReceiveDirectoryUi();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"FTA.UI: ResetReceiveDir FAIL: {ex.Message}");
+        }
     }
 
     // ===================== 启动（仅 Windows） =====================

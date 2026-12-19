@@ -43,7 +43,7 @@ public sealed class AvaloniaFilePickerService : IFilePickerService
     /// 目录选择。桌面端可用；移动端（Android/iOS）StorageProvider 的目录选择要么不支持、
     /// 要么无法拿到可直接读写的本地路径，此时返回 null，由 ViewModel 提示"当前平台不支持"。
     /// </summary>
-    public async Task<string?> PickFolderAsync()
+    public async Task<string?> PickFolderAsync(string? title = null)
     {
         var provider = ResolveStorageProvider();
         if (provider is null) return null;
@@ -58,7 +58,7 @@ public sealed class AvaloniaFilePickerService : IFilePickerService
 
             var folders = await provider.OpenFolderPickerAsync(new FolderPickerOpenOptions
             {
-                Title = _loc.GetString("FilePicker.FolderTitle"),
+                Title = title ?? _loc.GetString("FilePicker.FolderTitle"),
                 AllowMultiple = false
             });
 

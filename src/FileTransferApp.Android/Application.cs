@@ -113,19 +113,32 @@ namespace FileTransferApp.Android
             }
         }
 
-        /// <summary>网络变化：重获 WiFi 多播锁并重启发现服务（重建 socket + 重新加入多播组）。</summary>
+        private static CancellationTokenSource? _networkRestartDebounce;
+
+        /// <summary>网络变化：重获 WiFi 多播锁并（去抖 500ms 后）重启发现服务。
+        /// 启动时 RegisterDefaultNetworkCallback 会立刻回调一次 OnAvailable，与 App 启动流程的
+        /// StartAsync 并发；虽然发现服务内部已串行化，这里再去抖合并 OnLost/OnAvailable 抖动，
+        /// 避免短时间内反复重建 socket。</summary>
         private void OnNetworkChanged()
         {
             try
             {
                 AcquireMulticastLock();
+                var cts = new CancellationTokenSource();
+                var prev = Interlocked.Exchange(ref _networkRestartDebounce, cts);
+                try { prev?.Cancel(); } catch { /* ignore */ }
+                prev?.Dispose();
+
+                var token = cts.Token;
                 _ = System.Threading.Tasks.Task.Run(async () =>
                 {
                     try
                     {
+                        await System.Threading.Tasks.Task.Delay(500, token).ConfigureAwait(false);
                         var discovery = ServiceLocator.Services?.GetService<IDiscoveryService>();
                         if (discovery is not null) await discovery.RestartAsync().ConfigureAwait(false);
                     }
+                    catch (System.OperationCanceledException) { /* 被更新的网络事件合并 */ }
                     catch (System.Exception ex)
                     {
                         global::Android.Util.Log.Warn("FTA.BOOT", "restart discovery failed: " + ex.Message);

@@ -69,6 +69,10 @@ public partial class MainWindow : Window
 
     private void InitializeTrayIcon()
     {
+        // 关键：OnOpened 在每次从托盘 Show() 还原窗口时都会再次触发；
+        // 已创建过托盘图标就直接复用，否则每双击/还原一次就会在托盘区多出一个图标。
+        if (_trayIcon is not null) return;
+
         try
         {
             var menu = new NativeMenu();
@@ -80,18 +84,20 @@ public partial class MainWindow : Window
             menu.Items.Add(new NativeMenuItemSeparator());
             menu.Items.Add(exitItem);
 
-            _trayIcon = new TrayIcon
+            var icon = new TrayIcon
             {
                 Icon = LoadTrayIcon(),
                 ToolTipText = LocalizationService.Instance.GetString("AppTitle"),
                 Menu = menu,
             };
-            _trayIcon.Clicked += OnTrayIconClicked;
+            _trayIcon = icon;
+            icon.Clicked += OnTrayIconClicked;
         }
         catch (Exception ex)
         {
             // 托盘创建失败（如资源缺失）不应导致窗口无法关闭
             System.Diagnostics.Trace.WriteLine($"FTA.TRAY: 创建托盘图标失败: {ex.Message}");
+            _trayIcon?.Dispose();
             _trayIcon = null;
         }
     }

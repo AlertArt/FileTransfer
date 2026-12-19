@@ -16,7 +16,7 @@
 | 模块 | 功能项 | 实现要点 |
 | :--- | :--- | :--- |
 | **设备发现** | UDP 组播 + 定向广播 | `53317` 端口加入 `239.255.255.250`，同时向各网卡广播地址与 `255.255.255.255` 发送心跳 |
-| | 心跳与离线判定 | 已知对端存在时 **3s/次**，空列表时降到 **10s/次**（省电）；**10s** 未收到则标记离线 |
+| | 心跳与离线判定 | 已知对端存在时 **3s/次**，空列表时降到 **5s/次**（省电，且必须小于离线阈值）；**10s** 未收到则标记离线 |
 | | 手动直连 / 扫码 | 输入 `ip` 或 `ip:port` 单播探活；`fta://connect?ip=…&port=…&id=…&name=…&v=2` 连接码可生成二维码，Android 已注册深链 |
 | **文件传输** | 单 / 多文件 | 多选后逐任务排队，发送并发上限 2 |
 | | **整目录发送**（v1.2.0） | `FolderScanner` 递归枚举，携带 `relativePath`，接收端重建目录树；上限 5000 文件，超限提示拆批 |
@@ -280,7 +280,7 @@ Created → Preparing → WaitingApproval → Transferring ⇄ Paused
 | 路径穿越 | `SafeRelativePath`：丢绝对路径/盘符/UNC、剔 `..`、限深 16、段长 96、替换非法字符与 `CON/NUL/COM1…` 保留名；三端 `IStorageService` 强制走它 | 已覆盖；新增平台实现必须复用，禁止自行拼路径 |
 | 密钥保存 | `pairs.json` 存 base64 共享密钥；`identity` 存 PKCS#8 私钥 | **未用平台安全存储**（DPAPI/Keychain/Keystore）。缺口，见 §10 |
 | 重放防护 | 每请求独立随机 nonce，无序号/时间窗 | GCM 保证完整性，但**未防重放**。请求幂等性有限（重复 `/chunk` 只是重写同偏移），实际影响小，仍列缺口 |
-| 配对身份 | TOFU 自动配对，配对页展示公钥短指纹供人工核验 | 同网段攻击者可中间人。指纹仅作展示比对（v1.2.1 起），未做首次配对强制确认，仍列缺口 #6 |
+| 配对身份 | TOFU 自动配对，配对页展示公钥短指纹供人工核验 | 同网段攻击者可中间人。指纹仅作展示比对（v1.3.0 起），未做首次配对强制确认，仍列缺口 #6 |
 | 明文降级 | 对端 v1 或 `/pair` 404 → 明文 | 可用性优先的设计；敏感场景应在 UI 明示"本次传输未加密" |
 | 明文 chunk 哈希 | `X-Chunk-Hash` v1 发送，接收端写盘前校验（SHA-256），不匹配回 400 拒绝该片 | 已补逐片完整性；未做坏片自动重传（靠发送端整体重试） |
 | 端口固定 | 53317 / 53318 硬编码 | 便于防火墙规则与扫码直连；同机多实例会冲突 |
@@ -293,18 +293,19 @@ Created → Preparing → WaitingApproval → Transferring ⇄ Paused
 ### Windows
 - **防火墙**：`WindowsFirewallRegistrar` 首次运行注册两条入站规则——`FileTransferApp-TCP`（TCP 53318 传输面）与 `FileTransferApp-UDP`（UDP 53317 发现面），并清理旧版单一规则 `FileTransferApp`。非管理员权限下 `netsh` 静默失败并写 Trace，不影响启动。
 - **通知**：`WindowsNotificationService` 发 Toast；`TransferNotificationBridge` 统一节流 900 ms。
-- **托盘常驻与关闭行为**（v1.2.1+）：桌面端 `MainWindow` 创建 `TrayIcon`（`appicon_16.png`），双击还原窗口，右键菜单「打开主窗口 / 退出」。**进程关闭模式改为 `OnExplicitShutdown`**——否则窗口隐藏/关闭会触发 `OnLastWindowClose` 直接结束进程，收托盘失效（这是本功能最关键的一处）。窗口"−"或任务栏最小化 → 隐藏收托盘；点"×"按持久化的关闭行为策略执行：`close-behavior`（`ask` 默认 / `tray` 隐藏到托盘 / `quit` 直接退出），首次（`ask`）弹出居中菜单让用户选择并可选「记住我的选择」。策略在设置页「启动」区块可改（每次询问 / 隐藏到托盘 / 直接退出）。
+- **托盘常驻与关闭行为**（v1.3.0+）：桌面端 `MainWindow` 创建 `TrayIcon`（`appicon_16.png`），双击还原窗口，右键菜单「打开主窗口 / 退出」。**进程关闭模式改为 `OnExplicitShutdown`**——否则窗口隐藏/关闭会触发 `OnLastWindowClose` 直接结束进程，收托盘失效（这是本功能最关键的一处）。窗口"−"或任务栏最小化 → 隐藏收托盘；点"×"按持久化的关闭行为策略执行：`close-behavior`（`ask` 默认 / `tray` 隐藏到托盘 / `quit` 直接退出），首次（`ask`）弹出居中菜单让用户选择并可选「记住我的选择」。策略在设置页「启动」区块可改（每次询问 / 隐藏到托盘 / 直接退出）。
 - **开机自启**：`IAutoStartService`（Core 接口）+ `WindowsAutoStartService`（Desktop，写 `HKCU\...\Run`，值名 `FileTransferApp`，命令行带 `--autostart` 参数）。设置页「开机自启」开关默认关闭；「自启后静默进托盘」开关（`auto-start-silent`）开启时，`--autostart` 拉起后 `MainWindow` 不显示主窗口直接收托盘。非 Windows 平台由 `NullAutoStartService` 兜底（不支持）。
-- **单文件发布**（v1.2.1+）：win-x64 用 `PublishSingleFile=true` 产出单 exe（约 148 MB，含 .NET 运行时与 SkiaSharp 原生库），自启命令写的是单文件 exe 全路径，用户移动文件后自启仍有效。**关键：Desktop 的 `Assets/**` 必须声明为 `AvaloniaResource`（不是 `Content`）**——否则托盘图标 `avares://FileTransferApp.Desktop/Assets/appicon_16.png` 加载失败、托盘静默无图标（这是单文件化时顺带修掉的既有 bug）。CI 打包时仅 `Compress-Archive` 单个 exe，第三方原生库的 `.pdb` 不进 zip。
-- **拖拽**：`MainView` 处理 `DragDrop.DropEvent`；**判定必须用 `f.Path.IsFolder` / `IsFile`，不能用 `Uri.IsFile`**（后者表示"是否 file:// 协议"，对目录同样为 true —— 这是 v1.2.0 修掉的真 bug）。
+- **单文件发布**（v1.3.0+）：win-x64 用 `PublishSingleFile=true` 产出单 exe（约 148 MB，含 .NET 运行时与 SkiaSharp 原生库），自启命令写的是单文件 exe 全路径，用户移动文件后自启仍有效。**关键：Desktop 的 `Assets/**` 必须声明为 `AvaloniaResource`（不是 `Content`）**——否则托盘图标 `avares://FileTransferApp.Desktop/Assets/appicon_16.png` 加载失败、托盘静默无图标（这是单文件化时顺带修掉的既有 bug）。CI 打包时仅 `Compress-Archive` 单个 exe，第三方原生库的 `.pdb` 不进 zip。
+- **拖拽**：`MainView` 处理 `DragDrop.DropEvent`；路径用 `Directory.Exists` / `File.Exists` 判定类型（**不能用 `Uri.IsFile`**，其表示"是否 file:// 协议"，对目录同样为 true）——拖拽结果统一交给 `MainViewModel.SendPathsAsync` 按路径类型分派：目录递归发送、文件普通发送。
+- **默认存储位置**（v1.3.0+）：桌面端接收目录默认 `%UserProfile%\Downloads\FileTransferApp`，可在设置页「传输」区块修改（`ReceiveDirectorySettings`，key=`receive-directory`）；保存时规范化并拒绝相对路径，接收时若自定义目录不可用自动回退默认。仅 Windows 显示该设置项。
 - **日志**：`RollingFileTraceListener` 落 `%LOCALAPPDATA%/FileTransferApp/fta.trace.log`，按大小滚动。
 
 ### Android
 - **前台服务**：`TransferForegroundService` + `AndroidKeepAliveService`，通知栏带操作按钮（`NotificationActionReceiver`）。
-- **存储**：公共 `Download` 目录无写权限时自动降级到应用私有外存；`*.tmp` 预分配，失败回收。
+- **存储**：公共 `Download` 目录无写权限时自动降级到应用私有外存；`*.tmp` 预分配，失败回收。接收目录固定，不提供自定义（沙箱/SAF 限制）。
 - **电池优化**：`AndroidBatteryOptimizationService` 引导加入白名单，否则长传被系统掐断。
 - **深链**：注册 `fta://connect`，相机扫码直接唤起并填入目标。
-- **文件选择**：`AndroidFilePickerService` 走 SAF；**目录树无法映射为可读写本地路径**，因此"发送文件夹"入口在移动端隐藏。
+- **文件选择**：`AndroidFilePickerService` 走 SAF；**目录树无法映射为可读写本地路径**，因此"发送文件夹"入口在移动端隐藏（仅桌面端支持拖拽目录发送）。
 
 ### iOS
 - **权限**：`Info.plist` 需 `NSLocalNetworkUsageDescription`（iOS 14+ 缺失则局域网请求被静默阻断）。
@@ -331,7 +332,7 @@ TransferThumbnailUpdatedMessage(string FileId, string ThumbnailBase64, string? M
 
 | 视图 | 职责 |
 | :--- | :--- |
-| `MainView` | 设备列表 + 传输列表 + 发送入口（📁 选文件 / 📂 选文件夹）+ 顶部提示条 |
+| `MainView` | 设备列表 + 传输列表（统一「发送」入口：点击选文件，文件夹通过拖拽发送）+ 顶部提示条 |
 | `ConnectView` | 手动 IP 直连、连接码二维码 |
 | `PairingView` | 已配对设备列表、解除配对（当前无公钥指纹展示） |
 | `HistoryView` | 终态任务历史（持久化） |
@@ -387,7 +388,7 @@ TransferThumbnailUpdatedMessage(string FileId, string ThumbnailBase64, string? M
 
 ## 十、后续路线与缺口
 
-> v1.2.1 已落地：限速设置 UI、Windows 防火墙 UDP 规则、配对页公钥指纹展示、明文分片哈希校验（仅拒绝）、Windows 托盘常驻与开机自启（含自启静默进托盘、关闭行为可选「每次询问/隐藏到托盘/直接退出」）。
+> v1.3.0 已落地：限速设置 UI、Windows 防火墙 UDP 规则、配对页公钥指纹展示、明文分片哈希校验（仅拒绝）、Windows 托盘常驻与开机自启（含自启静默进托盘、关闭行为可选「每次询问/隐藏到托盘/直接退出」）、Windows 单文件发布、默认存储位置设置、统一发送入口、Android 安全区自适应修复与局域网双向发现修复。
 > 下列为剩余缺口。
 
 **功能缺口**

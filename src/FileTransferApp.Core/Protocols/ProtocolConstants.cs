@@ -6,6 +6,9 @@ public static class ProtocolConstants
     // ---- 设备发现 (UDP) ----
     public const int DiscoveryPort = 53317;
     public const int HeartbeatIntervalMs = 3000;
+    // 空闲（无已知对端）时的心跳间隔：必须**严格小于** OfflineTimeoutMs，
+    // 否则空闲端每隔 10s 才广播一次会被对端 10s 阈值判丢，出现"上线→离线→上线"抖动。
+    public const int IdleHeartbeatIntervalMs = 5000;
     // 离线判定阈值：靠"对已知对端每 3s 单播保活"保证心跳连续，10s（约 3 次丢失）足够；
     // 不再靠放大该阈值来掩盖收不到广播的问题。
     public const int OfflineTimeoutMs = 10000;

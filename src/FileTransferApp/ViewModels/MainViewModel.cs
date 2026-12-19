@@ -243,34 +243,45 @@ public partial class MainViewModel : ObservableObject,
         });
     }
 
-    /// <summary>选择文件并发送至当前选中设备</summary>
+    /// <summary>选择文件并发送至当前选中设备（统一发送入口；文件夹通过拖拽窗口发送）。</summary>
     [RelayCommand]
-    private async Task SendFileAsync()
+    private async Task SendAsync()
     {
         var files = await _filePicker.PickFilesAsync();
-        await SendFilesAsync(files);
+        await SendPathsAsync(files);
     }
 
     /// <summary>
-    /// 选择文件夹并发送：递归展开后逐个建任务（相对路径随 /prepare 传给对端），
-    /// 接收端会在接收目录下重建同样的子目录结构。
+    /// 统一发送入口：由业务层判断每个路径是文件还是文件夹——
+    /// 目录递归展开为多个发送任务（相对子目录随 /prepare 传给对端，接收端重建目录结构），
+    /// 文件逐个建任务。兼容文件选择器返回的文件与拖拽混选的文件/目录。
     /// </summary>
-    [RelayCommand]
-    private async Task SendFolderAsync()
+    public async Task SendPathsAsync(IEnumerable<string> paths)
     {
         if (Devices.SelectedDevice is null) return;
 
-        // 平台不支持时按钮本就隐藏，这里再兜一层（例如未来入口复用）
-        if (!SupportsFolderPick)
+        var files = new List<string>();
+        var folders = new List<string>();
+        foreach (var path in paths)
         {
-            ShowNotice(_loc.GetString("Folder.Unsupported"));
-            return;
+            if (string.IsNullOrWhiteSpace(path)) continue;
+            if (Directory.Exists(path)) folders.Add(path);
+            else if (File.Exists(path)) files.Add(path);
         }
 
-        var folder = await _filePicker.PickFolderAsync();
-        if (string.IsNullOrEmpty(folder)) return; // 用户取消
+        if (files.Count > 0)
+            await SendFilesAsync(files.ToArray());
 
-        await SendFolderPathAsync(folder!);
+        foreach (var folder in folders)
+        {
+            // 非桌面平台不支持文件夹发送（SAF 目录树无法映射本地路径），统一提示
+            if (!SupportsFolderPick)
+            {
+                ShowNotice(_loc.GetString("Folder.Unsupported"));
+                continue;
+            }
+            await SendFolderPathAsync(folder);
+        }
     }
 
     /// <summary>发送指定目录（供文件夹选择与后续拖拽目录复用）。</summary>

@@ -142,8 +142,9 @@
 
                     <Border Classes="Card" Padding="14,8">
                         <StackPanel Spacing="16">
-                            <!-- 发送限速 -->
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                            <!-- 发送限速：左侧文字列用 * 允许换行，右侧输入框固定宽度，
+                                 避免窄屏（Android）下 Auto 列被提示文字撑宽、输入框向左溢出盖住提示 -->
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                 <StackPanel VerticalAlignment="Center" Spacing="2">
                                     <TextBlock Text="{svc:Localize Key=SendRateLimit}"
                                                VerticalAlignment="Center"
@@ -156,12 +157,42 @@
                                 <TextBox x:Name="RateLimitBox"
                                          Grid.Column="1"
                                          HorizontalAlignment="Right"
-                                         MinWidth="120"
-                                         Width="160"
+                                         VerticalAlignment="Center"
+                                         Width="130"
                                          PlaceholderText="{svc:Localize Key=SendRateLimitUnit}"
                                          LostFocus="OnRateLimitChanged"
                                          KeyDown="OnRateLimitKeyDown" />
                             </Grid>
+
+                            <!-- 默认存储位置（仅 Windows 桌面端显示，其余平台在 code-behind 中隐藏） -->
+                            <StackPanel x:Name="ReceiveDirSection"
+                                        Spacing="8"
+                                        IsVisible="False">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="{svc:Localize Key=ReceiveDirectory}"
+                                               FontSize="14" />
+                                    <TextBlock Text="{svc:Localize Key=ReceiveDirectoryHint}"
+                                               Classes="Muted"
+                                               FontSize="11"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Border Background="{DynamicResource Brush.SurfaceAlt}"
+                                        CornerRadius="{DynamicResource Radius.Md}"
+                                        Padding="10,8">
+                                    <TextBlock x:Name="ReceiveDirText"
+                                               Classes="Muted"
+                                               FontSize="12"
+                                               TextWrapping="Wrap" />
+                                </Border>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="ChooseReceiveDirButton"
+                                            Content="{svc:Localize Key=ReceiveDirectoryChoose}"
+                                            Click="OnChooseReceiveDirClick" />
+                                    <Button x:Name="ResetReceiveDirButton"
+                                            Content="{svc:Localize Key=ReceiveDirectoryReset}"
+                                            Click="OnResetReceiveDirClick" />
+                                </StackPanel>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
                 </StackPanel>

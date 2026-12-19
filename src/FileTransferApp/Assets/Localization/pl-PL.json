@@ -146,5 +146,11 @@
   "Err.PeerRejectedReason": "Odrzucono przez drugą stronę: {0}",
   "Err.ChunkSendFailed": "Wysyłanie fragmentu {0} nieudane: {1}",
   "Err.ResumeFailed": "Wznawianie nieudane: {0}",
-  "Err.Sha256Mismatch": "Weryfikacja SHA256 nieudana"
+  "Err.Sha256Mismatch": "Weryfikacja SHA256 nieudana",
+  "SendAction": "📤 Wyślij",
+  "ReceiveDirectory": "Domyślna lokalizacja zapisu",
+  "ReceiveDirectoryHint": "Odebrane pliki są domyślnie zapisywane w tym folderze",
+  "ReceiveDirectoryPickerTitle": "Wybierz domyślną lokalizację zapisu",
+  "ReceiveDirectoryChoose": "Wybierz folder",
+  "ReceiveDirectoryReset": "Przywróć domyślną"
 }

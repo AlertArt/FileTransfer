@@ -62,9 +62,13 @@ sealed class Program
         // 统一装配：平台服务在共享注册之后注册（可覆盖默认实现）
         ServiceConfiguration.BuildProvider(Environment.MachineName, DeviceType.Windows, services =>
         {
-            var storage = new DesktopStorageService();
-            storage.CleanupStaleTempFiles(); // 启动清理上次会话残留的 .tmp
-            services.AddSingleton<IStorageService>(storage);
+            // 存储服务依赖 ISettingsStore（解析"默认存储位置"），在 provider 构建后首次解析时创建并清理残留 .tmp
+            services.AddSingleton<IStorageService>(sp =>
+            {
+                var storage = new DesktopStorageService(sp.GetRequiredService<ISettingsStore>());
+                storage.CleanupStaleTempFiles();
+                return storage;
+            });
             // Windows：开机自启（写 HKCU\Run）；其它桌面平台（mac/Linux）：不支持（Null）
 #if WINDOWS
             services.AddSingleton<IAutoStartService, WindowsAutoStartService>();

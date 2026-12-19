@@ -108,6 +108,16 @@ public class UdpDiscoveryServiceLogicTests
         Assert.Null(ex);
     }
 
+    // ---- 心跳调度不变量 ----
+
+    [Fact]
+    public void IdleHeartbeatInterval_IsStrictlyLessThan_OfflineTimeout()
+    {
+        // 空闲端若每隔 >= 离线阈值 才广播一次，对端会在两次心跳之间把它判丢，出现"上线→离线→上线"抖动
+        Assert.True(ProtocolConstants.IdleHeartbeatIntervalMs < ProtocolConstants.OfflineTimeoutMs);
+        Assert.True(ProtocolConstants.IdleHeartbeatIntervalMs >= ProtocolConstants.HeartbeatIntervalMs);
+    }
+
     // ---- Start/Stop 幂等 ----
 
     [Fact]

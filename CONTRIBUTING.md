@@ -16,9 +16,11 @@ dotnet build FileTransferApp.slnx -c Debug
 dotnet test  FileTransferApp.slnx -c Debug
 ```
 
-当前基线：**422 个测试用例**（Core 384 + UI 38），构建应保持 0 错误、0 新增警告。
+当前基线：**430 个测试用例**（Core 392 + UI 38），构建应保持 0 错误、0 新增警告。
 
 > 踩坑记录：Android 构建若报 `APT2098 ... .xml.flat: failed to open file`，是 `obj/.../flat` 里的 aapt2 增量缓存损坏，删掉该目录重编即可，不是资源本身的问题。
+>
+> 踩坑记录：Android Release 的 `mono-aot-cross` 在 Windows 上并发跑多个 ABI 时偶发卡死不退出（进程空闲占着句柄，连带后续报 `XAGNM7009 missing native code generation state`）。解法：`dotnet publish` 加 `-m:1 -p:_DisableParallelAot=true` 串行执行 AOT，并删掉 `src/FileTransferApp.Android/obj/Release`、`bin/Release`（以及共享项目对应的 `obj/Release/net10.0-android`）后重编。若串行 AOT 仍卡在某个模块（`mono-aot-cross` CPU≈0、线程停在 `Wait UserRequest`），清理 Release 中间产物后重试；仅用于本地 UI 验证的测试包可临时加 `-p:RunAOTCompilation=false -p:AndroidEnableProfiledAot=false` 跳过 AOT（APK 约 80MB，功能不受影响，正式发布仍需 AOT）。
 >
 > 踩坑记录：桌面托盘功能要求「收托盘后台常驻」，**必须把 `IClassicDesktopStyleApplicationLifetime.ShutdownMode` 改成 `OnExplicitShutdown`**。默认 `OnLastWindowClose` 会在窗口隐藏/关闭时直接结束进程，导致隐藏到托盘即退出，整个功能失效。
 

@@ -27,6 +27,7 @@ public partial class MainView : UserControl
     private bool _lastAppliedShort;
     private bool _initialized;
     private IInsetsManager? _insetsManager;
+    private TopLevel? _topLevel;
 
     public MainView()
     {
@@ -35,6 +36,10 @@ public partial class MainView : UserControl
         AddHandler(DragDrop.DropEvent, OnDrop);
         // 监听控件尺寸变化：驱动响应式布局
         LayoutUpdated += MainView_LayoutUpdated;
+        // 尽早关闭 Avalonia 的自动安全区内边距（否则其会在布局时给 MainView 叠一份 safe.Top，
+        // 与手动施加的顶栏 padding 叠加成"双倍安全区"→ 顶栏异常高）。
+        // 构造函数里先设一次（早于首次布局），OnAttachedToVisualTree 里再设一次兜底。
+        TopLevel.SetAutoSafeAreaPadding(this, false);
     }
 
     protected override void OnDataContextChanged(EventArgs e)
@@ -79,10 +84,31 @@ public partial class MainView : UserControl
             ApplySafeAreaPadding(insets.SafeAreaPadding);
             insets.SafeAreaChanged += OnSafeAreaChanged;
         }
+
+        // 【启动首帧顶栏过高的根因】Android 上 Avalonia 的 AndroidInsetsManager.SafeAreaPadding
+        // 用 `insets.Top / TopLevelImpl.RenderScaling` 把物理像素换算成逻辑单位，而 RenderScaling
+        // 取自 SurfaceView.Scaling——它在 SurfaceCreated/SurfaceChanged 之前恒为 1.0（见
+        // InvalidationAwareSurfaceView._scaling 初值）。MainView 在 OnAttachedToVisualTree 时
+        // Surface 往往还没尺寸，这里读到的 SafeAreaPadding 会把**物理像素当逻辑 dp**：
+        // 例如状态栏 124px 被当成 124dp，乘回 2.75 倍密度后顶栏多出约 220px 空白。
+        // 只有当 SurfaceChanged 触发 ScalingChanged（或之后切后台/回前台重新派发 WindowInsets
+        // 触发 SafeAreaChanged）时，换算才恢复正确——所以表现为"刚进程序很高，切几次后台就正常"。
+        // 修复：监听 TopLevel.ScalingChanged，缩放一旦就绪立即用正确换算重新应用安全区。
+        if (topLevel is not null)
+        {
+            _topLevel = topLevel;
+            topLevel.ScalingChanged += OnTopLevelScalingChanged;
+            System.Diagnostics.Trace.WriteLine($"FTA.UI: TopLevel attached Scaling={topLevel.RenderScaling:0.###}");
+        }
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        if (_topLevel is not null)
+        {
+            _topLevel.ScalingChanged -= OnTopLevelScalingChanged;
+            _topLevel = null;
+        }
         if (_insetsManager is not null)
         {
             _insetsManager.SafeAreaChanged -= OnSafeAreaChanged;
@@ -95,18 +121,37 @@ public partial class MainView : UserControl
         => ApplySafeAreaPadding(e.SafeAreaPadding);
 
     /// <summary>
+    /// Surface 就绪后 DPI 缩放才确定（从初值 1.0 变为真实密度）。Avalonia 的
+    /// SafeAreaPadding 依赖 RenderScaling 做 px→dp 换算，首帧用 1.0 算出的值会偏大，
+    /// 这里在缩放变化后立即用真实缩放重新换算并应用，消除"首次进入顶栏异常高、
+    /// 切后台几次才正常"的问题。
+    /// </summary>
+    private void OnTopLevelScalingChanged(object? sender, EventArgs e)
+    {
+        System.Diagnostics.Trace.WriteLine($"FTA.UI: ScalingChanged Scaling={_topLevel?.RenderScaling:0.###}");
+        if (_insetsManager is not null)
+            ApplySafeAreaPadding(_insetsManager.SafeAreaPadding);
+    }
+
+    /// <summary>
     /// 把安全区内边距应用到顶栏/底栏/覆盖面板的内容层（而非整棵布局树）。
     /// 这样紫色顶栏 Background 铺满到屏幕最顶，文字/按钮在状态栏/刘海之下；底栏内容避开手势条。
     /// </summary>
     private void ApplySafeAreaPadding(Thickness safe)
     {
+        System.Diagnostics.Trace.WriteLine(
+            $"FTA.UI: SafeAreaPadding Top={safe.Top:0.#} Bottom={safe.Bottom:0.#} Left={safe.Left:0.#} Right={safe.Right:0.#}");
+        // 顶栏高度模型：紫色区 = 状态栏(safe.Top) + 内容行(44dp)。
+        // safe.Top 只作为内容列的 Margin.Top 施加一次；顶栏 Border 的高度由
+        // 样式 Padding(纵向已收为 0) + 内容行(44) + safe.Top 决定。
+        // 关键在于 Avalonia 自动安全区内边距已关闭(构造函数/OnAttached 双保险)，
+        // 否则会自动再叠一份 safe.Top → "双倍安全区"顶栏异常高。
         if (TopBarContentColumn is not null)
-            TopBarContentColumn.Margin = new Thickness(0, safe.Top + 0, 0, 0);
+            TopBarContentColumn.Margin = new Thickness(0, safe.Top, 0, 0);
         if (BottomBarContentColumn is not null)
             BottomBarContentColumn.Margin = new Thickness(0, 0, 0, safe.Bottom);
         // 注意：安全区只垫到**顶栏内容列**（紫色底铺到屏幕最顶 = 品牌延伸），
-        // 顶栏 Border 本身保持 Auto 高度由内容决定 —— 若这里把预算成让顶栏
-        // Border 长高，就会产生"紫色大块向下挤压、全部 UI 下移"。
+        // 顶栏 Border 本身保持 Auto 高度由内容决定。
         if (OverlayHeaderGrid is not null)
             OverlayHeaderGrid.Margin = new Thickness(
                 OverlayHeaderGrid.Margin.Left,
@@ -185,17 +230,15 @@ public partial class MainView : UserControl
         if (DataContext is not MainViewModel vm) return;
 
         var paths = new List<string>();
-        var folders = new List<string>();
         var files = e.DataTransfer.TryGetFiles();
         if (files is not null)
         {
             foreach (var f in files)
             {
-                // 拖进来的可能是目录：桌面端支持整目录递归发送。
-                // 用 File/Directory.Exists 判定而非存储项类型判断，兼容各平台 StorageItem 实现差异。
+                // 拖进来的可能是目录：统一交给业务层按路径类型判断文件/文件夹
                 var local = f.Path.LocalPath;
-                if (Directory.Exists(local)) folders.Add(local);
-                else if (File.Exists(local)) paths.Add(local);
+                if (Directory.Exists(local) || File.Exists(local))
+                    paths.Add(local);
             }
         }
 
@@ -204,10 +247,7 @@ public partial class MainView : UserControl
         try
         {
             if (paths.Count > 0)
-                await vm.SendFilesAsync(paths.ToArray());
-
-            foreach (var folder in folders)
-                await vm.SendFolderPathAsync(folder);
+                await vm.SendPathsAsync(paths);
         }
         catch (Exception ex)
         {

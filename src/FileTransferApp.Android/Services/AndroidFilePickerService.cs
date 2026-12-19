@@ -23,5 +23,5 @@ public sealed class AndroidFilePickerService : IFilePickerService
     /// Android 目录选择暂不支持：SAF 的 ACTION_OPEN_DOCUMENT_TREE 返回的是 content:// 树 uri，
     /// 需要逐层 DocumentFile 遍历并用流读写，无法映射成可读的本地路径，因此返回 null 由 UI 提示。
     /// </summary>
-    public Task<string?> PickFolderAsync() => Task.FromResult<string?>(null);
+    public Task<string?> PickFolderAsync(string? title = null) => Task.FromResult<string?>(null);
 }
